@@ -70,6 +70,8 @@ const S = {
   pen: t => hiss(t, 0.08, 0.12, 2600 + Math.random() * 900),
   mud: t => { hiss(t, 0.3, 0.7, 420); note(150, t, 0.22, 'sine', 0.4, master, 70); },
   bump: t => { hiss(t, 0.12, 0.6, 260); note(110, t, 0.12, 'sine', 0.5, master, 60); },
+  smoke: t => { hiss(t, 0.9, 0.7, 500); for (let i = 0; i < 3; i++) note(95 - i * 8, t + i * 0.13, 0.1, 'sawtooth', 0.2, master, 60); },
+  grow: t => [0, 1, 2, 3].forEach(i => note(200 * 1.26 ** i, t + i * 0.09, 0.14, 'square', 0.16, master, 300 * 1.26 ** i)), squash: t => { hiss(t, 0.2, 0.7, 350); note(420, t, 0.3, 'triangle', 0.5, master, 70); },
   pop: t => { note(700, t, 0.08, 'triangle', 0.35, master, 1300); for (let i = 0; i < 6; i++) note(620 + 90 * i, t + 0.12 + i * 0.13, 0.06, 'triangle', 0.16); },
   shot: t => note(900, t, 0.07, 'square', 0.1, master, 300), fire: t => { hiss(t, 0.5, 0.5, 1400); note(260, t, 0.45, 'sawtooth', 0.16, master, 900); },
   warn: t => { note(880, t, 0.1, 'square', 0.16); note(880, t + 0.16, 0.1, 'square', 0.16); }, bang: t => { hiss(t, 0.45, 0.9, 300); note(140, t, 0.4, 'sine', 0.6, master, 45); },

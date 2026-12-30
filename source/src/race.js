@@ -5,9 +5,11 @@ const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 export const TOP = 30;
 export const DRAFT = 1; // seconds behind another car for a draft boost
 export const YELLOW = 0.6, GREEN = 1.2; // seconds of drifting for the small and the big boost
-// Two drift feels. "classic" is the first version, kept so it is always one menu press away.
-// grip: how fast a sliding car goes where its nose points. slip: how far sideways it can get. back: how fast grip returns after.
-export const DRIFTS = { slidey: { grip: 2.35, slip: 0.95, back: 4 }, classic: { grip: 3, slip: 0.8, back: 5 } };
+// How a drift feels. grip: how fast a sliding car goes where its nose points. slip: how far sideways it can get. back: how fast grip returns after.
+const SLIDE = { grip: 2.35, slip: 0.95, back: 4 };
+// Hard computer cars: a higher top speed, less waiting for players when they lead, more catching up when they trail, start boosts, drafting, and quick use of abilities.
+const HARD = { skill: 0.96, lead: 30, soft: 170, least: -0.12, most: 0.11 };
+const HELP = 0.3; // learning mode: how much of the steering the road does for you
 const TURN = 2.25, SIDE = 1.5; // how close to the rail the middle of a car can get
 
 // Speed arrows go where the road stays fairly straight for a while.
@@ -21,19 +23,19 @@ export function padSpots(P) {
   return pads;
 }
 export class Race {
-  constructor(track, racers, rng = Math.random, feel = 'slidey', hazards = [], abilities = false) {
+  constructor(track, racers, rng = Math.random, hazards = [], abilities = false, hard = false) { // abilities: true for all of them, or a list
+    this.hard = hard;
     this.hazards = hazards;
-    this.feel = DRIFTS[feel] || DRIFTS.slidey;
     const P = this.path = track.path; this.rng = rng; this.laps = track.laps; this.goal = this.laps * P.len;
     this.t = 0; this.go = false; this.over = false; this.finished = 0; this.humanDoneAt = 0; this.events = [];
     this.pads = padSpots(P);
     this.karts = racers.map((r, i) => {
       const s = -5 - i * 4.5, d = i % 2 ? 3.1 : -3.1, p = P.at(s, d);
       return { ...r, id: i, x: p.x, z: p.z, y: p.y, a: Math.atan2(p.tx, p.tz), m: Math.atan2(p.tx, p.tz), grip: 12, draft: 0, tow: false, drift: 0, charge: 0, chain: 0, pow: 1, wall: 0, mud: false, prick: 0, v: 0, px: 0, pz: 0, steer: 0,
-        i: ((Math.round(s / P.ds) % P.N) + P.N) % P.N, prog: s, d, place: i + 1, boost: 0, wrong: 0, done: 0, lane: d / 5, laneT: 0, skill: 0.93 + 0.05 * rng() };
+        i: ((Math.round(s / P.ds) % P.N) + P.N) % P.N, prog: s, d, place: i + 1, boost: 0, wrong: 0, done: 0, lane: d / 5, laneT: 0, skill: (hard ? HARD.skill : 0.93) + 0.05 * rng() };
     });
     this.gap = 64 / Math.max(2, racers.filter(r => !r.human).length - 1); // computer cars spread out over this much road each
-    this.rank(); this.items = abilities ? new Items(this) : null;
+    this.rank(); this.items = abilities ? new Items(this, abilities === true ? undefined : abilities) : null;
   }
   emit(type, k, extra) { this.events.push({ type, k, ...extra }); }
   // Finds where a car is on the road by looking only near where it just was, so bridges never confuse it.
@@ -70,10 +72,16 @@ export class Race {
     k.draft = near ? k.draft + dt : Math.max(0, k.draft - dt * 1.2); k.tow = near;
     if (k.draft >= DRAFT) { k.draft = 0; this.push(k, 1.9, 1.4); this.emit('draft', k); }
   }
-  // Steering that follows the road at sideways position "lane". Only computer cars use it.
+  // Steering that follows the road at sideways position "lane". Computer cars use it, and a little of it helps in learning mode.
   follow(k, lane) { const p = this.place(k, 6 + Math.abs(k.v) * 0.2, lane); return clamp(-wrap(Math.atan2(p.x - k.x, p.z - k.z) - k.a) * 2.8, -1, 1); }
+  // Learning mode: a gentle pull along the road and away from the rails. It gives way when the player steers the other way, and never presses the gas.
+  help(k, steer) {
+    if (k.drift || k.v < 4) return steer; const lim = Math.max(0, this.path.wallAt(k.prog) - SIDE - 2), h = this.follow(k, clamp(k.d, -lim, lim));
+    return clamp(steer + HELP * h * (steer * h < 0 ? 1 - Math.abs(steer) : 1), -1, 1);
+  }
   // Computer cars pick a side and go around mud and cacti.
   dodge(k, lane) {
+    if (k.learn) return lane; // they drive right through
     const L = this.path.len;
     const near = this.hazards.map(h => [(((h.s - k.prog + 6) % L) + L) % L, h]).filter(q => q[0] < 54).sort((a, b) => b[0] - a[0]); // the closest one has the last word
     for (const [, h] of near) {
@@ -96,7 +104,7 @@ export class Race {
   }
   rank() { [...this.karts].sort((a, b) => (a.done || 1e9) - (b.done || 1e9) || b.prog - a.prog).forEach((k, i) => { k.place = i + 1; }); }
   step(dt, inputs) {
-    if (this.go) this.t += dt;
+    if (this.go) { if (!this.t && this.hard) for (const k of this.karts) if (!k.human && this.rng() < 0.6) this.launch(k); this.t += dt; }
     const T = this.path, humans = this.karts.filter(k => k.human), lead = Math.max(...this.karts.map(k => k.prog));
     const live = humans.filter(k => !k.done), ref = live.length ? live.reduce((a, k) => a + k.prog, 0) / live.length : lead;
     for (const k of this.karts) {
@@ -104,20 +112,21 @@ export class Race {
       const inp = k.human && !k.done ? inputs[k.id] : null, on = this.place(k, 0), road = Math.atan2(on.tx, on.tz), I = this.items; I?.before(k, !!inp?.use, dt);
       let steer, gas, brake = 0, drift, max = TOP;
       if (inp) {
-        gas = inp.gas; brake = inp.brake; if (brake > 0.3) gas = 0; steer = inp.steer; drift = !!inp.drift;
+        gas = inp.gas; brake = inp.brake; if (brake > 0.3) gas = 0; steer = k.learn ? this.help(k, inp.steer) : inp.steer; drift = !!inp.drift && (!!k.drift || Math.abs(inp.steer) > 0.35);
         max *= 1 + clamp((lead - k.prog) / 500, 0, 0.1); // cars that are behind go a touch faster
       } else {
-        gas = 1; if ((k.laneT -= dt) < 0) { k.laneT = 1.5 + this.rng() * 2.5; k.lane = this.rng() * 2 - 1; } const lane = k.lane * (Math.min(T.wallAt(k.prog), T.wallAt(k.prog + 14)) - SIDE - 1.6), way = this.dodge(k, k.gun > 0 ? I.target(k)?.d ?? lane : lane);
-        drift = this.wantDrift(k); steer = k.drift ? this.slide(k, way) : this.follow(k, way); max *= k.human ? 0.8 : k.skill * (0.98 + clamp((ref + 12 - this.gap * k.id - k.prog) / 130, -0.42, 0.1));
+        gas = 1; if ((k.laneT -= dt) < 0) { k.laneT = 1.5 + this.rng() * 2.5; k.lane = this.rng() * 2 - 1; } const lane = k.lane * (Math.min(T.wallAt(k.prog), T.wallAt(k.prog + 14)) - SIDE - 1.6), way = this.dodge(k, k.gun > 0 || k.big > 0 ? I.target(k)?.d ?? lane : lane);
+        drift = this.wantDrift(k); steer = k.drift ? this.slide(k, way) : this.follow(k, way); max *= k.human ? 0.8 : k.skill * (0.98 + (this.hard ? clamp((ref + HARD.lead - this.gap * k.id - k.prog) / HARD.soft, HARD.least, HARD.most) : clamp((ref + 12 - this.gap * k.id - k.prog) / 130, -0.42, 0.1)));
       }
       if (!k.drift) max *= 1 - 0.14 * Math.abs(k.steer); if (k.boost > 0) max *= k.pow; if (k.wall > 0) max *= 0.85; if (k.prick > 0) max *= 0.4;
-      if (k.hook?.t > 0.35) max = Math.max(max, TOP) * 1.45; if (k.auto > 0) { max = k.auto > 0.35 ? 64 : 42; gas = 1; brake = 0; drift = false; } if (k.stun > 0) { gas = brake = steer = 0; drift = false; k.v *= Math.exp(-4.5 * dt); }
+      if (k.big > 0) max *= 1.12; if (k.flat > 0) max *= 0.6; if (k.smoky && !inp) max *= 0.6; // people can't see in smoke, computer cars slow down instead
+      if (k.auto > 0) { max = k.auto > 0.35 ? 64 : 42; gas = 1; brake = 0; drift = false; } if (k.stun > 0) { gas = brake = steer = 0; drift = false; k.v *= Math.exp(-4.5 * dt); }
       const wet = !!I?.splatted(k); if (wet && !k.wet && Math.abs(k.v) > 6) this.emit('splat', k); k.wet = wet; if (wet) max *= 0.5;
-      const mud = !k.cut && !k.auto && this.hazards.some(h => h.kind === 'mud' && Math.abs(h.y - k.y) < 2.5 && (h.x - k.x) ** 2 + (h.z - k.z) ** 2 < (h.r + 0.3) ** 2); if (mud && !k.mud && Math.abs(k.v) > 6) this.emit('mud', k); k.mud = mud; if (mud) max *= 0.4;
+      const mud = !k.cut && !k.auto && !k.learn && this.hazards.some(h => h.kind === 'mud' && Math.abs(h.y - k.y) < 2.5 && (h.x - k.x) ** 2 + (h.z - k.z) ** 2 < (h.r + 0.3) ** 2); if (mud && !k.mud && Math.abs(k.v) > 6) this.emit('mud', k); k.mud = mud; if (mud) max *= 0.4;
       if (!this.go) gas = brake = 0;
       if (brake > 0.3) k.v = Math.max(-9, k.v - (k.v > 0 ? 38 : 12) * dt);
       else if (k.v > max) k.v = Math.max(max, k.v - (mud || wet || k.v > 46 ? 70 : 26) * dt);
-      else if (gas > 0) k.v = Math.min(max, k.v + (k.auto > 0 ? 120 : k.boost > 0 || k.hook ? 45 : 18) * gas * (k.v < 0 ? 2.5 : 1.15 - 0.75 * k.v / max) * dt);
+      else if (gas > 0) k.v = Math.min(max, k.v + (k.auto > 0 ? 120 : k.boost > 0 ? 45 : 18) * gas * (k.v < 0 ? 2.5 : 1.15 - 0.75 * k.v / max) * dt);
       else k.v -= Math.sign(k.v) * Math.min(Math.abs(k.v), 9 * dt);
       k.steer += (steer - k.steer) * Math.min(1, dt * 8);
       // Drift: hold the button and steer to start. The tail swings out, steering in tightens it and steering out widens it.
@@ -130,16 +139,16 @@ export class Race {
       k.a -= (k.drift ? 0.8 * k.drift + 0.5 * k.steer : k.steer) * TURN * clamp(Math.abs(k.v) / 9, 0, 1) * Math.sign(k.v || 1) * dt;
       if (!inp) { const q = wrap(k.a - road), lim = k.drift ? 1.2 : 0.8; if (Math.abs(q) > lim) k.a -= (q - Math.sign(q) * lim) * Math.min(1, dt * 9); }
       // The car travels toward where its nose points: right away with full grip, late while sliding.
-      const F = this.feel, grip = k.drift ? F.grip : 12, lim = k.drift ? F.slip : 0.95;
-      k.grip += (grip - k.grip) * Math.min(1, dt * (grip < k.grip ? 12 : F.back));
+      const grip = k.drift ? SLIDE.grip : 12, lim = SLIDE.slip;
+      k.grip += (grip - k.grip) * Math.min(1, dt * (grip < k.grip ? 12 : SLIDE.back));
       const slip = clamp(wrap(k.a - k.m), -lim, lim); k.m = k.v < 3 ? k.a : k.a - slip * Math.exp(-k.grip * dt);
       if (k.auto > 0) { // super speed: the car follows the road by itself
         const lane = clamp(this.dodge(k, k.d), -T.wallAt(k.prog) + 2.5, T.wallAt(k.prog) - 2.5), p = this.place(k, k.v * dt, k.d + clamp(lane - k.d, -9 * dt, 9 * dt)); k.a = k.m = Math.atan2(p.tx, p.tz); k.x = p.x; k.z = p.z;
       } else { k.x += (Math.sin(k.m) * k.v + k.px) * dt; k.z += (Math.cos(k.m) * k.v + k.pz) * dt; }
       const f = Math.exp(-5 * dt); k.px *= f; k.pz *= f;
-      if (this.hazards.length && !k.cut && !k.auto) this.prickly(k, dt);
+      if (this.hazards.length && !k.cut && !k.auto && !k.learn) this.prickly(k, dt);
       if (k.cut) I.hold(k); else this.locate(k);
-      const LIM = T.wallAt(k.prog) - SIDE;
+      const LIM = T.wallAt(k.prog) - SIDE - 1.3 * (k.grown || 0);
       if (!k.cut && Math.abs(k.d) > LIM && !I?.enter(k)) {
         const s = Math.sign(k.d), i = k.i, over = Math.abs(k.d) - LIM, nx = -T.tz[i] * s, nz = T.tx[i] * s;
         k.x -= nx * over; k.z -= nz * over; k.d = LIM * s;
@@ -150,7 +159,7 @@ export class Race {
           k.wall = 0.15; k.m = along; k.a += wrap(along - k.a) * (1 - Math.exp(-5 * dt));
         }
       }
-      if (inp && this.go) this.tow(k, dt); else k.draft = 0;
+      if ((inp || (this.hard && !k.done)) && this.go) this.tow(k, dt); else k.draft = 0;
       k.y = this.place(k, 0).y; // cars always stay on the road
       // Facing backwards for a while: set the car down facing the right way.
       if (inp && this.go && Math.abs(wrap(k.a - road)) > 1.9 && k.v > -1) {
@@ -170,10 +179,11 @@ export class Race {
     const K = this.karts;
     for (let i = 0; i < K.length; i++) for (let j = i + 1; j < K.length; j++) {
       const a = K[i], b = K[j]; if (Math.abs(a.y - b.y) > 2) continue;
-      let dx = b.x - a.x, dz = b.z - a.z; const q = Math.hypot(dx, dz); if (q > 2.6) continue;
+      let dx = b.x - a.x, dz = b.z - a.z; const q = Math.hypot(dx, dz), A = a.big > 0, B = b.big > 0, near = A || B ? 4.4 : 2.6; if (q > near) continue;
+      if (A !== B) { const [k, o] = A ? [a, b] : [b, a]; if (o.flat > 0 || o.auto > 0 || this.items.squash(k, o)) continue; } // a big car rolls right over
       if (q < 1e-4) { dx = 1; dz = 0; } else { dx /= q; dz /= q; }
-      // a car at super speed can't be pushed, so the other one moves out of its way
-      const o = 2.6 - q, m = a.auto > 0 ? 0 : b.auto > 0 ? 1 : 0.5; a.x -= dx * o * m; a.z -= dz * o * m; b.x += dx * o * (1 - m); b.z += dz * o * (1 - m);
+      // a big car and one at super speed can't be pushed, so the other one moves out of its way
+      const o = near - q, m = a.auto > 0 || (A && !B) ? 0 : b.auto > 0 || (B && !A) ? 1 : 0.5; a.x -= dx * o * m; a.z -= dz * o * m; b.x += dx * o * (1 - m); b.z += dz * o * (1 - m);
       a.px -= dx * 6 * m; a.pz -= dz * 6 * m; b.px += dx * 6 * (1 - m); b.pz += dz * 6 * (1 - m); this.emit('nudge', a);
     }
   }

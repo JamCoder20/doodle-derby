@@ -126,9 +126,9 @@ export function buildWorld(track) {
   }
   // Mud and cacti on the road
   const danger = hazards(P, look, (s => () => (s = s * 16807 % 2147483647) / 2147483647)(7 + (P.len * 131 | 0)));
-  const muds = danger.filter(h => h.kind === 'mud'), spikes = danger.filter(h => h.kind === 'cactus'), group = (shape, n) => { const m = new THREE.InstancedMesh(join(shape()), mat, n); m.userData.x = 1; m.frustumCulled = false; scene.add(m); return m; };
+  const traps = [], muds = danger.filter(h => h.kind === 'mud'), spikes = danger.filter(h => h.kind === 'cactus'), group = (shape, n) => { const m = new THREE.InstancedMesh(join(shape()), mat, n); m.userData.x = 1; m.frustumCulled = false; scene.add(m); traps.push(m); return m; };
   if (muds.length) {
-    scene.add(new THREE.Mesh(mudGeo(P, muds), matD)); const m = group(lump, muds.length * 12);
+    traps.push(new THREE.Mesh(mudGeo(P, muds), matD)); scene.add(traps[0]); const m = group(lump, muds.length * 12);
     muds.forEach((h, k) => { for (let i = 0; i < 12; i++) { const a = i * 0.524 + h.a, q = h.r * (0.95 + (i % 3) * 0.07), p = P.at(h.s + Math.sin(a) * q, h.d + Math.cos(a) * q), z = 0.26 + (i * 5 % 4) * 0.07; m.setMatrixAt(k * 12 + i, M.compose(V.set(p.x, p.y + UP, p.z), Q.setFromAxisAngle(Y, a), S.set(z, z * 1.1, z))); } });
   }
   if (spikes.length) { const m = group(cactus, spikes.length); spikes.forEach((h, k) => m.setMatrixAt(k, M.compose(V.set(h.x, h.y + UP - (h.y > 0.05 ? 0.15 : 0), h.z), Q.setFromAxisAngle(Y, h.a), S.set(0.72, 0.72, 0.72)))); }
@@ -143,9 +143,11 @@ export function buildWorld(track) {
     const T = THEMES[t].mood; if (!m.c) Object.assign(m, { c: new THREE.Color(T.fog), s: new THREE.Color(T.sky), n: T.near, f: T.far, l: T.light });
     m.c.lerp(tint.set(T.fog), k); m.s.lerp(tint.set(T.sky), k); m.n += (T.near - m.n) * k; m.f += (T.far - m.f) * k; m.l += (T.light - m.l) * k;
     scene.fog.color.copy(m.c); scene.fog.near = m.n; scene.fog.far = m.f; dome.material.color.copy(m.s); sky2.material.color.copy(m.s); sky2.material.emissive.set('#aebfdc').multiply(m.s); sky2.rotation.y = performance.now() * 4e-6; page.material.color.setScalar(0.35 + 0.65 * m.l); hemi.intensity = base[0] * m.l; sun.intensity = base[1] * m.l;
+    if (m.smoke > 0.01) { const q = m.smoke, g = tint.set(FUMES); scene.fog.color.lerp(g, q); dome.material.color.lerp(g, q); sky2.material.color.lerp(g, q); sky2.material.emissive.lerp(g, q * 0.6); scene.fog.near += (7 - scene.fog.near) * Math.sqrt(q); scene.fog.far += (25 - scene.fog.far) * Math.sqrt(q); }
   };
-  return { scene, look, danger, tunnel, mood, props, dispose() { scene.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); o.userData.own?.forEach(q => q.dispose()); }); } };
+  return { scene, look, danger, traps, tunnel, mood, props, dispose() { scene.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); o.userData.own?.forEach(q => q.dispose()); }); } };
 }
+export const FUMES = '#80838e'; // what the air looks like inside a smoke cloud
 // Yellow arrows on the road that make cars zoom.
 export function makePad(path, p) {
   const pos = [], tri = (u, w) => { const q = path.at(p.s + u, p.d + w); pos.push(q.x, q.y + UP + 0.06, q.z); };

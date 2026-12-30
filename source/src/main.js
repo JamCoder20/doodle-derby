@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { SCALE, PAGE, PEN, HALF, WALL, MAX_INK, MIN_LEN, buildTrack, closeLine, lengthOf, resample } from './track.js';
 import { Race, TOP, YELLOW, GREEN, DRAFT } from './race.js';
-import { randomDrawing, tidy, saved, save, forget, store, setting, keepSetting } from './library.js';
+import { CITIES, randomDrawing, tidy, saved, save, forget, store, setting, keepSetting } from './library.js';
 import { THEMES, tile } from './themes.js';
 import { zoneGrid, themeAt, randomPaint, BRUSH, GW, GH, fillGaps } from './paint.js';
 import { COLORS, INK, ROAD, DESK, PAPER, DOT, UP, makeCar, makePad, buildWorld } from './world.js';
 import { CARS } from './cars.js';
-import { Show, slot } from './abilities.js';
+import { Show, slot, lostSlot, picture } from './abilities.js';
+import { KINDS } from './items.js';
 import { poll, rumble, status } from './input.js';
 import * as snd from './audio.js';
 
@@ -38,7 +39,7 @@ const stage = new THREE.Scene(), stageCam = new THREE.PerspectiveCamera(30, 1, 0
 stage.add(new THREE.HemisphereLight('#fff', '#ffe3c2', 2.4)); { const l = new THREE.DirectionalLight('#fff', 2); l.position.set(3, 6, 5); stage.add(l); }
 
 // ---- State ------------------------------------------------------------------
-let feel = setting('drift', 'slidey'), abilities = setting('abilities', 'on') !== 'off', cpus = setting('cars', 'on') !== 'off', gp = null, page = 0, sure = -1, mode = 'join', players = [], artist = 0, D = null, track = null, world = null, race = null, G = null, paused = null, now = 0, since = 0, devs = new Map(), sel = 0, demo = null, lastHtml = '';
+let abilities = setting('abilities', 'on') !== 'off', cpus = setting('cars', 'on') !== 'off', hard = setting('drivers', 'normal') === 'hard', gp = null, page = 0, sure = -1, mode = 'join', players = [], artist = 0, D = null, track = null, world = null, race = null, G = null, paused = null, now = 0, since = 0, devs = new Map(), sel = 0, demo = null, lastHtml = '';
 const setMode = m => { mode = m; since = now; sheet.hidden = m !== 'draw'; lastHtml = ''; };
 const html = h => { if (h !== lastHtml) ui.innerHTML = lastHtml = h; };
 const cam = new THREE.PerspectiveCamera(50, 1, 0.5, 2600);
@@ -48,15 +49,17 @@ const someoneHere = () => players.some(p => devs.has(p.dev));
 const free = (from, step, me) => { for (let i = 0, c = from; i < 8; i++, c = (c + step + 8) % 8) if (!players.some(p => p !== me && p.color === c)) return c; return from; };
 const shown = {}, show = (c, s) => shown[c + '/' + s] ||= (k => { k.visible = false; stage.add(k); return k; })(makeCar(c, 0, CARS[s][0]));
 const LOGO = `<div class="logo">Doodle Derby<svg viewBox="0 0 600 60" preserveAspectRatio="none"><path d="M12 34C90 4 150 58 240 32S400 8 470 34s90 10 118-8" fill="none" stroke="#f23a4c" stroke-width="27" stroke-linecap="round"/><path d="M12 34C90 4 150 58 240 32S400 8 470 34s90 10 118-8" fill="none" stroke="${ROAD}" stroke-width="19" stroke-linecap="round"/><path d="M12 34C90 4 150 58 240 32S400 8 470 34s90 10 118-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-dasharray="14 12"/></svg></div>`;
+const STAR = `<svg class="star" viewBox="0 0 100 100"><path d="M50 8l13 27 30 4-22 21 6 30-27-15-27 15 6-30L7 39l30-4z" fill="#fff" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/></svg>`; // learning mode is on
 function joinStep() {
   for (const [id, d] of devs) {
     const p = players.find(q => q.dev === id);
-    if (!p) { if (d.hit.a && players.length < 4) { players.push({ dev: id, color: free(players.length, 1), car: 0, wins: 0 }); snd.play('rev'); } continue; }
+    if (!p) { if (d.hit.a && players.length < 4) { players.push({ dev: id, color: free(players.length, 1), car: 0, wins: 0, learn: false }); snd.play('ok'); } continue; }
     if (d.hit.b) { if (p.ready) p.ready = false; else players = players.filter(q => q !== p); snd.play('back'); continue; }
     if (!p.ready && (d.hit.left || d.hit.right)) { p.car = (p.car + (d.hit.right ? 1 : CARS.length - 1)) % CARS.length; snd.play('tick'); }
     if (!p.ready && (d.hit.lb || d.hit.rb)) { const s = d.hit.rb ? 1 : -1; p.color = free((p.color + s + 8) % 8, s, p); snd.play('tick'); }
+    if (!p.ready && d.hit.top) { p.learn = !p.learn; snd.play(p.learn ? 'green' : 'back'); } // a secret: no words about it, only a star once it is on
     if (!d.hit.a) continue;
-    if (!p.ready) { p.ready = true; snd.play('ok'); }
+    if (!p.ready) { p.ready = true; snd.play('rev'); }
     else if (p === players[0] && players.every(q => q.ready)) { snd.play('ok'); artist = 0; return toMenu(); } // player 1 has the Go button, once everyone is ready
   }
   if (players.some(p => !devs.has(p.dev))) players = players.filter(p => devs.has(p.dev));
@@ -64,7 +67,7 @@ function joinStep() {
   const cards = [0, 1, 2, 3].map(i => {
     const p = players[i], k = spare[i - players.length];
     if (!p) return `<div class="card empty">${glyph('b', 'big')}<div>Press the<br>bottom button<br>to join</div>${k ? `<div class="or">or key ${btn(k, 'a')}</div>` : ''}</div>`;
-    return `<div class="card" style="--c:${COLORS[p.color].c}"><div class="stage"><canvas></canvas></div><div class="badge">P${i + 1}</div>${p.ready ? '<div class="info ok"><div class="ready">Ready!</div></div>' : `<div class="info pick"><div class="name"><i></i>${CARS[p.car][1]}<i class="r"></i></div><div class="or">${btn(p.dev, 'lb')}<b class="dot"></b>${btn(p.dev, 'rb')} Color</div><div class="or">${btn(p.dev, 'a')} Ready?</div></div>`}</div>`;
+    return `<div class="card" style="--c:${COLORS[p.color].c}"><div class="stage"><canvas></canvas></div><div class="badge">P${i + 1}</div>${p.learn ? STAR : ''}${p.ready ? '<div class="info ok"><div class="ready">Ready!</div></div>' : `<div class="info pick"><div class="name"><i></i>${CARS[p.car][1]}<i class="r"></i></div><div class="or">${btn(p.dev, 'lb')}<b class="dot"></b>${btn(p.dev, 'rb')} Color</div><div class="or">${btn(p.dev, 'a')} Ready?</div></div>`}</div>`;
   }).join('');
   const pads = [...devs.values()].some(d => d.pad), hint = status.blocked ? 'Controllers are blocked for this page' : pads ? 'Controller found! Press its bottom button' : 'No controller found yet. Press any button on it';
   html(`<div class="screen">${LOGO}<div class="cards">${cards}</div>${players.length && !players.every(p => p.ready) ? `<div class="go wait">Waiting for ${players.map((p, i) => p.ready ? '' : `P${i + 1}`).filter(Boolean).join(', ')}</div>` : players.length ? `<div class="go"><div class="badge" style="--c:${COLORS[players[0].color].c}">P1</div>Go! ${btn(players[0].dev, 'a')}</div>` : `<div class="hint">${hint}</div>`}</div>`);
@@ -107,15 +110,15 @@ function choose(count, only = players, bar) {
 function toMenu() { endRace(); D = null; gp = null; sel = 0; setMode('menu'); }
 function menuStep() {
   if (!someoneHere()) return toJoin();
-  html(`<div class="screen">${LOGO}<div class="panel">${list([`Grand Prix<small>4 races, everyone draws</small>`, `Quick race<small>Draw one track</small>`, `Saved tracks<small>${saved().length || 'None yet'}</small>`, 'Settings', 'Change players'], 'wide')}</div></div>`);
+  html(`<div class="screen">${LOGO}<div class="panel">${list([`Grand Prix<small>4 races for points</small>`, `Quick race<small>Draw one track</small>`, `Saved tracks<small>${saved().length || 'None yet'}</small>`, 'Settings', 'Change players'], 'wide')}</div></div>`);
   const k = choose(5, [lead()]); if (k === -1) return; if (k === -2 || k === 4) return toJoin(); if (k === 3) { sel = 0; return setMode('settings'); }
-  if (k === 0) return startGP(); if (k === 1) return toDraw(); page = 0; sel = 0; sure = -1; setMode('saved');
+  if (k === 0) return toRules(); if (k === 1) return toDraw(); page = 0; sel = 0; sure = -1; setMode('saved');
 }
 function settingsStep() {
   if (!someoneHere()) return toJoin();
-  html(`<div class="screen"><div class="panel"><h1>Settings</h1>${list([`Abilities: ${abilities ? 'on' : 'off'}<small>${abilities ? 'Mystery boxes are on every track' : 'Just racing, no mystery boxes'}</small>`, `Computer cars: ${cpus ? 'on' : 'off'}`, `Drift: ${feel === 'classic' ? 'classic' : 'extra slidey'}`, volumeBar('music'), volumeBar('sounds'), 'Back'], 'wide')}</div></div>`);
+  html(`<div class="screen"><div class="panel"><h1>Settings</h1>${list([`Abilities: ${abilities ? 'default' : 'off'}<small>${abilities ? 'You choose for each Grand Prix' : 'Off in every race'}</small>`, `Computer cars: ${cpus ? 'default' : 'off'}<small>${cpus ? 'You choose for each Grand Prix' : 'Off in every race'}</small>`, `Computer drivers: ${hard ? 'hard' : 'normal'}`, volumeBar('music'), volumeBar('sounds'), 'Back'], 'wide')}</div></div>`);
   const k = choose(6, [lead()], by => (sel === 3 || sel === 4) && turn(sel === 3 ? 'music' : 'sounds', by)); if (k === -1 || k === 3 || k === 4) return;
-  if (k === 0) keepSetting('abilities', (abilities = !abilities) ? 'on' : 'off'); else if (k === 1) keepSetting('cars', (cpus = !cpus) ? 'on' : 'off'); else if (k === 2) feel = keepSetting('drift', feel === 'classic' ? 'slidey' : 'classic'); else { toMenu(); sel = 3; }
+  if (k === 0) keepSetting('abilities', (abilities = !abilities) ? 'on' : 'off'); else if (k === 1) keepSetting('cars', (cpus = !cpus) ? 'on' : 'off'); else if (k === 2) keepSetting('drivers', (hard = !hard) ? 'hard' : 'normal'); else { toMenu(); sel = 3; }
 }
 const LOUD = { music: 'Music', sounds: 'Sound effects' }, volumeBar = n => `<span class="vol">${LOUD[n]}<b><i style="width:${snd.volume(n) * 10}%"></i></b></span>`;
 for (const n in LOUD) snd.setVolume(n, clamp(Math.round(+setting(n, 7)) || 0, 0, 10));
@@ -129,6 +132,8 @@ function ground(paint) {
 }
 const thumb = t => { const d = 'M' + t.pts.map(q => q.join(' ')).join('L') + 'Z', z = `<image href="${ground(t.paint || [])}" x="-200" y="-112" width="400" height="224"/>`; return `<svg viewBox="-200 -112 400 224">${z}<path d="${d}" fill="none" stroke="${COLORS[t.color].c}" stroke-width="19"/><path d="${d}" fill="none" stroke="${ROAD}" stroke-width="13"/></svg>`; };
 const plain = t => t.replace(/[<>&"]/g, '');
+// Builds the road of a saved track again. Returns null if it can't be driven.
+function revive(t) { const b = buildTrack(t.pts); return b.error ? null : Object.assign(b, { name: t.name, color: t.color, pts: t.pts, paint: t.paint || [], saved: true }); }
 function savedStep() {
   if (!someoneHere()) return toJoin();
   const L = saved(), n = L.length; sel = clamp(sel, 0, Math.max(0, n - 1));
@@ -138,7 +143,7 @@ function savedStep() {
     if (!n) { if (h.a) return toMenu(); continue; }
     const go = (h.right ? 1 : 0) - (h.left ? 1 : 0) + ((h.down ? 1 : 0) - (h.up ? 1 : 0)) * 3; if (go && sel + go >= 0 && sel + go < n) { sel += go; sure = -1; snd.play('tick'); }
     if (h.top) { snd.play('back'); if (sure === sel) { forget(sel); sure = -1; return; } sure = sel; }
-    else if (h.a) { const t = L[sel], b = buildTrack(t.pts); if (b.error) { snd.play('back'); continue; } snd.play('ok'); track = Object.assign(b, { name: t.name, color: t.color, pts: t.pts, paint: t.paint || [], saved: true }); return startRace(true); }
+    else if (h.a) { const b = revive(L[sel]); if (!b) { snd.play('back'); continue; } snd.play('ok'); track = b; return startRace(true); }
   }
   page = Math.floor(sel / 6); const dev = lead().dev;
   const cards = L.slice(page * 6, page * 6 + 6).map((t, i) => `<div class="pic ${page * 6 + i === sel ? 'on' : ''}">${thumb(t)}${plain(t.name)}</div>`).join('');
@@ -148,19 +153,57 @@ function savedStep() {
 // ---- Grand Prix -------------------------------------------------------------
 const RACES = 4, POINTS = [8, 6, 4, 3, 2, 1], GRID = 6; // cars in a race
 const ride = () => Math.random() * CARS.length | 0; // computer cars turn up in any car
-function startGP() {
-  const rest = COLORS.map((_, i) => i).filter(i => !players.some(p => p.color === i)).sort(() => Math.random() - 0.5).slice(0, cpus ? GRID - players.length : 0);
-  gp = { round: 0, cpus: rest, rides: rest.map(ride), score: {} }; [...rest, ...players.map(p => p.color)].forEach(c => { gp.score[c] = 0; }); nextRound();
+// First a little page with the rules. Player 1 picks, like in the main menu.
+const rules = { saved: setting('gp-tracks', 'draw') === 'saved', cars: setting('gp-cars', 'on') !== 'off', mode: setting('gp-abilities', 'all'), kinds: setting('gp-kinds', KINDS.join()).split(',').filter(k => KINDS.includes(k)), at: 0 };
+const MODES = ['all', 'custom', 'none'], CALLED = { splat: 'Splat', boost: 'Boost', shield: 'Shield', smoke: 'Smoke cloud', gun: 'Blaster', homing: 'Homing missile', first: 'First place missile', super: 'Super speed', grow: 'Grow', shortcut: 'Shortcut' };
+if (!MODES.includes(rules.mode)) rules.mode = 'all';
+const custom = () => abilities && rules.mode === 'custom';
+function toRules() { endRace(); D = null; gp = null; sel = custom() ? 4 : 3; setMode('rules'); }
+function rulesStep() {
+  if (!someoneHere()) return toJoin();
+  const n = saved().length, room = GRID - players.length, on = cpus && rules.cars, m = abilities ? rules.mode : 'off', c = COLORS[lead().color].c, dev = lead().dev;
+  const rows = ['tracks', 'cars', 'abilities', ...(custom() ? ['kinds'] : []), 'start'], row = rows[sel];
+  const tracks = !rules.saved ? ['draw new ones', players.length < RACES ? 'Everyone draws one, then surprise tracks' : 'Everyone draws one'] : ['random saved ones', n >= RACES ? `Picked from your ${n} saved tracks` : n ? `You have ${n} saved, so you draw ${RACES - n}` : `None saved yet, so you draw all ${RACES}`];
+  const cars = [on ? 'on' : 'off', !cpus ? 'Turned off in Settings' : on ? `${room} of them join the race` : 'Only players race'];
+  const boxes = { all: 'Every ability can turn up', custom: row === 'kinds' ? `${CALLED[KINDS[rules.at]]}: ${rules.kinds.includes(KINDS[rules.at]) ? 'on' : 'off'}` : rules.kinds.length ? `${rules.kinds.length} of ${KINDS.length} picked` : 'None picked, so no mystery boxes', none: 'Just racing, no mystery boxes', off: 'Turned off in Settings' }[m];
+  const icons = `<div class="kinds">${KINDS.map((k, i) => `<i class="${rules.kinds.includes(k) ? '' : 'no'} ${row === 'kinds' && i === rules.at ? 'at' : ''}">${picture(k, c)}</i>`).join('')}</div>`;
+  const text = { tracks: `Tracks: ${tracks[0]}<small>${tracks[1]}</small>`, cars: `Computer cars: ${cars[0]}<small>${cars[1]}</small>`, abilities: `Abilities: ${m}<small>${boxes}</small>`, kinds: icons, start: 'Start!' };
+  html(`<div class="screen"><div class="panel"><h1>Grand Prix</h1>${list(rows.map(r => text[r]), 'wide rules')}<p>${row === 'kinds' ? `${btn(dev, 'move')} Move <s></s> ` : ''}${btn(dev, 'a')} ${row === 'start' ? 'Start' : row === 'kinds' ? 'On or off' : 'Change'} <s></s> ${btn(dev, 'back')} Back</p></div></div>`);
+  // Changes the row that is picked. by: 1 for right or A, -1 for left. Returns false when Settings has it switched off.
+  const change = by => {
+    if (row === 'tracks') keepSetting('gp-tracks', (rules.saved = !rules.saved) ? 'saved' : 'draw');
+    else if (row === 'cars') { if (!cpus) return false; keepSetting('gp-cars', (rules.cars = !rules.cars) ? 'on' : 'off'); }
+    else { if (!abilities) return false; rules.mode = keepSetting('gp-abilities', MODES[(MODES.indexOf(rules.mode) + by + 3) % 3]); }
+    return true;
+  };
+  const k = choose(rows.length, [lead()], by => {
+    if (row === 'start') return false; if (row === 'kinds') { rules.at = (rules.at + by + KINDS.length) % KINDS.length; snd.play('tick'); return true; }
+    snd.play(change(by) ? 'tick' : 'back'); return true;
+  });
+  if (k === -1) return; if (k === -2) return toMenu(); if (row === 'start') return startGP(); if (row !== 'kinds') return change(1);
+  const w = KINDS[rules.at]; rules.kinds = KINDS.filter(q => (q === w) !== rules.kinds.includes(q)); keepSetting('gp-kinds', rules.kinds.join());
 }
-// Everyone who is playing draws one track, then surprise tracks fill the races that are left.
-function nextRound() { if (gp.round < players.length) { artist = gp.round; toDraw(); } else toDraw(true); }
+function startGP() {
+  const rest = COLORS.map((_, i) => i).filter(i => !players.some(p => p.color === i)).sort(() => Math.random() - 0.5).slice(0, cpus && rules.cars ? GRID - players.length : 0);
+  gp = { round: 0, cpus: rest, rides: rest.map(ride), score: {}, drawn: [], kept: [], names: [], draw: players.length, kinds: rules.mode === 'all' || (rules.mode === 'custom' && rules.kinds.length > 0 && rules.kinds) }; [...rest, ...players.map(p => p.color)].forEach(c => { gp.score[c] = 0; });
+  if (rules.saved) {
+    for (const [, t] of saved().map(t => [Math.random(), t]).sort((a, b) => a[0] - b[0])) { if (gp.kept.length === RACES) break; const b = revive(t); if (b) { gp.kept.push(b); gp.names.push(t.name); } }
+    gp.draw = RACES - gp.kept.length;
+  }
+  nextDrawing();
+}
+// All the drawing happens before the first race. When saved tracks need company, the players take turns until there are four.
+function nextDrawing() { if (gp.drawn.length >= gp.draw) return nextRound(); artist = gp.drawn.length % players.length; toDraw(); }
+// First the new drawings, then the saved tracks, then surprise tracks for the races that are left.
+const upNext = () => [...gp.drawn, ...gp.kept][gp.round];
+function nextRound() { const t = upNext(); if (!t) return toDraw(true); track = t; startRace(true); }
 
 // ---- Drawing ----------------------------------------------------------------
 function toDraw(auto) {
   newPage(); setMode('draw'); if (!auto) return;
   const { pts, track: t } = randomDrawing(); D.auto = pts; D.built = t; D.color = pickOne([0, 1, 2, 3, 4, 5, 6, 7]); D.phase = 'auto'; D.t = now; D.shown = 0; [D.x, D.z] = pts[0];
 }
-function newPage() { endRace(); D = { color: players[artist].color, theme: 1, paint: [], line: null, pts: [], ink: 0, x: -60, z: 70, vx: 0, vz: 0, phase: 'pen', note: '', noteT: 0, penT: 0 }; }
+function newPage() { endRace(); D = { color: players[artist].color, theme: 1, paint: [], line: null, pts: [], ink: 0, x: -60, z: 70, vx: 0, vz: 0, phase: 'pen', note: '', noteT: 0, penT: 0, ask: 0 }; }
 const tell = (text, ms = 2600) => { D.note = text; D.noteT = now + ms; };
 function drawStep(dt) {
   // The view button (the little minus) leaves the drawing: the artist's, or anyone's while a surprise track draws itself.
@@ -206,7 +249,11 @@ function startPaint() {
 function dab(t, q, x, z) { const n = q.length; zoneGrid([[t, n ? [q[n - 2], q[n - 1], x, z] : [x, z]]], D.grid); q.push(x, z); }
 const r1 = v => Math.round(v * 10) / 10;
 function paintStep(d, dt) {
-  if (d.hit.a) { track.paint = D.paint; snd.play('ok'); return startRace(true); }
+  if (D.ask) { // "Start the race?" The short wait keeps a double press from answering it
+    if (now - D.ask > 250) { if (d.hit.b) { D.ask = 0; snd.play('back'); } else if (d.hit.a) { track.paint = D.paint; snd.play('ok'); if (!gp) return startRace(true); gp.drawn.push(track); return nextDrawing(); } }
+    return drawHud();
+  }
+  if (d.hit.a) { D.ask = now; D.line = null; D.vx = D.vz = 0; snd.play('ok'); return drawHud(); }
   if (d.hit.next || d.hit.prev) { D.theme = (D.theme + (d.hit.next ? 0 : 3)) % 5 + 1; D.line = null; snd.play('tick'); }
   if (d.hit.b) { if (D.paint.pop()) { D.grid = zoneGrid(D.paint); snd.play('pen'); } D.line = null; } // take back the last stroke
   glide(d, dt, 125, PAGE);
@@ -232,13 +279,13 @@ function finishDrawing(built) {
   D.phase = 'morph'; D.t = now; t.name = trackName(); t.color = D.color; t.pts = D.full; snd.play('go');
 }
 const pickOne = a => a[Math.random() * a.length | 0];
-const trackName = () => pickOne(['Wobbly', 'Wiggly', 'Super', 'Mighty', 'Loopy', 'Speedy', 'Sneaky', 'Bouncy', 'Zippy', 'Giant', 'Silly', 'Turbo']) + ' ' + pickOne(track.bridges > 1 ? ['Pretzel', 'Spaghetti', 'Knot', 'Shoelace', 'Tangle', 'Noodle'] : ['Bean', 'Pancake', 'Potato', 'Noodle', 'Puddle', 'Cookie', 'Banana', 'Cloud']);
+const trackName = () => { const n = pickOne(CITIES.filter(c => !gp?.names.includes(c))); gp?.names.push(n); return n; }; // never the same city twice in one Grand Prix
 function drawHud() {
-  const p = players[artist], dev = p.dev, auto = D.phase === 'auto' || D.built, part = gp ? `Race ${gp.round + 1} of ${RACES}: ` : '', c = COLORS[D.color].c, on = D.pts.length, note = now < D.noteT && D.note;
+  const p = players[artist], dev = p.dev, auto = D.phase === 'auto' || D.built, part = !gp ? '' : auto ? `Race ${gp.round + 1} of ${RACES}: ` : gp.draw > 1 ? `Track ${gp.drawn.length + 1} of ${gp.draw}: ` : '', c = COLORS[D.color].c, on = D.pts.length, more = gp && gp.drawn.length + 1 < gp.draw, note = now < D.noteT && D.note;
   const painting = D.phase === 'paint', tip = auto ? 'This track is a surprise. Get ready!' : !devs.has(dev) ? `Turn the controller back on, or press ${glyph('b')} on another one`
-    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'a')} Race! <s></s> ${btn(dev, 'view')} Exit` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing <s></s> ${btn(dev, 'view')} Exit` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
+    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'a')} ${more ? 'Done' : 'Race!'} <s></s> ${btn(dev, 'view')} Exit` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing <s></s> ${btn(dev, 'view')} Exit` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
   const box = THEMES.map((k, i) => i ? `<div class="${i === D.theme ? 'on' : ''}" style="--k:${k.ground}"><i></i>${k.name}</div>` : '').join('');
-  html(auto ? `<div class="top mid">${part}Surprise track!</div><div class="tip">${tip}</div>` : `<div class="top"><div class="badge" style="--c:${c}">P${artist + 1}</div>${painting ? 'Paint your world!' : `${part}Draw your track!`}</div>${painting ? `<div class="box">${box}</div>` : `<div class="ink"><b style="background:${c}"></b></div>`}<div class="tip ${note ? 'loud' : ''}">${tip}</div>`);
+  html(auto ? `<div class="top mid">${part}Surprise track!</div><div class="tip">${tip}</div>` : `<div class="top"><div class="badge" style="--c:${c}">P${artist + 1}</div>${painting ? 'Paint your world!' : `${part}Draw your track!`}</div>${painting ? `<div class="box">${box}</div>` : `<div class="ink"><b style="background:${c}"></b></div>`}<div class="tip ${note ? 'loud' : ''}">${tip}</div>${D.ask ? `<div class="screen dim"><div class="panel"><h1>${more ? 'Done with your track?' : 'Start the race?'}</h1><p>${btn(dev, 'a')} Yes <s></s> ${btn(dev, 'back')} Keep painting</p></div></div>` : ''}`);
   const b = $('.ink b'); if (b) b.style.width = `${100 * clamp(1 - D.ink / MAX_INK, 0, 1)}%`;
 }
 const TX = x => SW / 2 + x * scale, TZ = z => SH / 2 + z * scale;
@@ -289,21 +336,21 @@ function startRace(fresh) {
   if (fresh) { world?.dispose(); world = buildWorld(track); }
   const rest = gp ? gp.cpus : COLORS.map((_, i) => i).filter(i => !players.some(p => p.color === i)).sort(() => Math.random() - 0.5);
   // Computer cars fill the grid and line up in front, so there is always someone to chase.
-  race = new Race(track, [...rest.slice(0, cpus ? GRID - players.length : 0).map((c, i) => ({ color: c, car: gp ? gp.rides[i] : ride(), human: false })), ...players.map((p, i) => ({ color: p.color, car: p.car, human: true, player: i }))], Math.random, feel, world.danger, abilities);
+  race = new Race(track, [...rest.slice(0, cpus ? GRID - players.length : 0).map((c, i) => ({ color: c, car: gp ? gp.rides[i] : ride(), human: false })), ...players.map((p, i) => ({ color: p.color, car: p.car, human: true, player: i, learn: p.learn }))], Math.random, world.danger, abilities && (gp ? gp.kinds : true), hard);
   const group = new THREE.Group(); world.scene.add(group);
   const cars = race.karts.map(k => { const m = makeCar(k.color, k.human ? k.player + 1 : 0, CARS[k.car][0]); group.add(m); return m; }); race.pads.forEach(p => group.add(makePad(track.path, p)));
   const fx = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 400); fx.frustumCulled = false; fx.count = 0; fx.setColorAt(0, new THREE.Color('#fff')); group.add(fx);
   const skid = new THREE.InstancedMesh(SKID, SKIDM, 500); skid.frustumCulled = false; skid.count = 0; skid.renderOrder = 3; group.add(skid);
   const humans = race.karts.filter(k => k.human);
   G = { group, cars, fx, skid, skidN: 0, bits: [], humans, count: 3.9, intro: fresh ? 2.9 : 0, cams: humans.map(k => { const c = new THREE.PerspectiveCamera(60, 1, 0.3, 2600); c.userData = { a: k.a, y: k.y + 5, fov: 0 }; return c; }) };
-  if (race.items) G.show = new Show(group, world, race, cars, bit);
+  if (race.items) G.show = new Show(group, world, race, cars, bit, k => THEMES[world.look[k.i]].dust);
   setMode('race'); G.cams.forEach((c, i) => { for (let n = 0; n < 60; n++) aim(c, humans[i], 0.05); }); syncCars(0);
-  if (fresh) { snd.play('turbo'); ui.innerHTML = `<div class="title"><h1>${track.name}</h1><p>${track.laps} ${track.laps > 1 ? 'laps' : 'lap'}${track.bridges ? `, ${track.bridges} ${track.bridges > 1 ? 'bridges' : 'bridge'}` : ''}</p></div><div id="over"></div>`; } else raceHud();
+  if (fresh) { snd.play('turbo'); ui.innerHTML = `<div class="title"><h1>${plain(track.name)}</h1><p>${track.laps} ${track.laps > 1 ? 'laps' : 'lap'}${track.bridges ? `, ${track.bridges} ${track.bridges > 1 ? 'bridges' : 'bridge'}` : ''}</p></div><div id="over"></div>`; } else raceHud();
 }
 function raceHud() {
   const { humans } = G, n = humans.length;
-  ui.innerHTML = `<div class="n${n}">` + humans.map((k, i) => { const [x, y, w, h] = LAYOUT[n][i]; return `<div class="view" style="--c:${COLORS[k.color].c};left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"><div class="lap"></div><div class="pos"></div><div class="msg"></div><div class="item"></div></div>`; }).join('') + '</div>' + (n === 3 ? '<div class="spare"></div>' : '') + '<canvas id="map"></canvas><div id="over"></div>';
-  G.huds = [...document.querySelectorAll('.view')].map(el => ({ lap: el.querySelector('.lap'), pos: el.querySelector('.pos'), msg: el.querySelector('.msg'), item: el.querySelector('.item'), was: {} }));
+  ui.innerHTML = `<div class="n${n}">` + humans.map((k, i) => { const [x, y, w, h] = LAYOUT[n][i]; return `<div class="view" style="--c:${COLORS[k.color].c};left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"><div class="haze"></div><div class="lap"></div><div class="pos"></div><div class="msg"></div><div class="item"></div></div>`; }).join('') + '</div>' + (n === 3 ? '<div class="spare"></div>' : '') + '<canvas id="map"></canvas><div id="over"></div>';
+  G.huds = [...document.querySelectorAll('.view')].map(el => ({ lap: el.querySelector('.lap'), pos: el.querySelector('.pos'), msg: el.querySelector('.msg'), item: el.querySelector('.item'), haze: el.querySelector('.haze').style, was: {} }));
   const m = $('#map'), P = track.path, wide = { 1: 24, 2: 19, 3: 38, 4: 17 }[n]; m.width = 480; m.height = 280;
   m.style.cssText = `width:${wide}rem;height:${wide * 280 / 480}rem;` + { 1: 'right:2.6rem;bottom:2.4rem', 2: 'right:2.6rem;bottom:51.5%', 3: 'left:75%;top:75%;transform:translate(-50%,-50%)', 4: 'left:50%;top:50%;transform:translate(-50%,-50%)' }[n];
   const x0 = Math.min(...P.x), x1 = Math.max(...P.x), z0 = Math.min(...P.z), z1 = Math.max(...P.z), s = Math.min(430 / (x1 - x0), 230 / (z1 - z0));
@@ -314,7 +361,7 @@ const bit = (x, y, z, c, s = 0.3, life = 0.6, vy = 3, spread = 4) => { if (G.bit
 const RAIN = COLORS.map(c => c.c);
 function say(i, text, ms = 1300) { const h = G.huds?.[i]; if (!h) return; h.msg.innerHTML = text; h.msg.classList.remove('pop'); void h.msg.offsetWidth; h.msg.classList.add('pop'); h.until = ms ? now + ms : Infinity; }
 const devOf = k => devs.get(players[k.player]?.dev);
-const SOUND = { shield: 'shield', splat: 'mud', homing: 'fire', first: 'fire', gun: 'tick', hook: 'fire', shortcut: 'go' };
+const SOUND = { shield: 'shield', splat: 'mud', homing: 'fire', first: 'fire', gun: 'tick', smoke: 'smoke', grow: 'grow', shortcut: 'go' };
 function handleEvents() {
   for (const e of race.events) {
     const k = e.k, me = k?.human && !(k.done && e.type !== 'finish') ? k : null, i = me ? G.humans.indexOf(me) : -1;
@@ -329,8 +376,9 @@ function handleEvents() {
     if (e.type === 'finish' && me) { say(i, k.done === 1 ? 'You win!' : `${ord(k.done)} place!`, 0); snd.play('finish'); for (let n = 0; n < 40; n++) bit(k.x, k.y + 1.2, k.z, RAIN[n % 8], 0.4, 0.9, 7, 11); }
     if (e.type === 'pop') { G.show.pop(e.box); if (me) snd.play('pop'); }
     if (e.type === 'item' && me) snd.play('ok');
-    if (e.type === 'use') { if (me) { snd.play(SOUND[e.what] || 'turbo'); rumble(devOf(me), 0.4, 150); } }
-    if (e.type === 'nope' && me) snd.play('back');
+    if (e.type === 'use') { if (me) { snd.play(SOUND[e.what] || 'turbo'); rumble(devOf(me), 0.4, 150); } if (e.what === 'grow') for (let n = 0; n < 24; n++) bit(k.x, k.y + 1, k.z, n % 2 ? '#ffc21a' : COLORS[k.color].c, 0.35, 0.7, 6, 14); }
+    if (e.type === 'lost' && me) { G.huds[i].lost = { what: e.what, t: now }; snd.play('back'); }
+    if (e.type === 'flat') { for (let n = 0; n < 20; n++) bit(k.x, k.y + 0.5, k.z, n % 3 ? '#fff' : COLORS[k.color].c, 0.36, 0.6, 5, 15); for (const q of [k, e.by]) if (q.human && !q.done) { q.shake = now; snd.play('squash'); rumble(devOf(q), q === k ? 0.9 : 0.5, 300); } }
     if (e.type === 'soon' && me) snd.play('tick');
     if (e.type === 'shot' && me) snd.play('shot');
     if (e.type === 'splat' && me) { snd.play('mud'); rumble(devOf(me), 0.35, 200); }
@@ -338,8 +386,6 @@ function handleEvents() {
     if (e.type === 'hit') { G.show.bang(e); if (me && e.hurt) snd.play('bang'); }
     if (e.type === 'block') { G.show.block(k); if (me) { snd.play('block'); rumble(devOf(me), 0.5, 200); } }
     if (e.type === 'stun' && me) { snd.play('bang'); rumble(devOf(me), 0.9, 350); }
-    if (e.type === 'hooked' && me) snd.play('knock');
-    if (e.type === 'snap' && me && !e.miss) { snd.play('turbo'); rumble(devOf(me), 0.5, 180); }
     if (e.type === 'over') G.endAt = now + 2600;
   }
   race.events = [];
@@ -375,7 +421,7 @@ function raceStep(dt) {
     if (a !== b && a > 0 && a <= 3) { snd.play('count'); G.huds.forEach((_, i) => say(i, a, 950)); }
     // Hitting the gas while the 2 is showing gives a boost at Go. Holding it since before does not count.
     for (const k of G.humans) { const g = (devOf(k)?.gas || 0) > 0.3; if (g && !k.held && a === 2 && !k.launch) { k.launch = true; snd.play('spark'); rumble(devOf(k), 0.3, 120); } k.held = g; }
-    if (a <= 0) { race.go = true; snd.play('go'); G.humans.forEach((k, i) => { say(i, k.launch ? 'Super start!' : 'Go!', 900); if (k.launch) race.launch(k); }); }
+    if (a <= 0) { race.go = true; snd.play('go'); G.humans.forEach((k, i) => { say(i, 'Go!', 900); if (k.launch) race.launch(k); }); }
   }
   const inputs = race.karts.map(k => { const d = k.human && devOf(k); return d ? { steer: d.steer, gas: d.gas, brake: d.brake, drift: d.drift, use: d.hit.a } : null; });
   const n = Math.max(1, Math.ceil(dt * 60 - 0.01)); for (let i = 0; i < n; i++) { race.step(dt / n, inputs); for (const q of inputs) if (q) q.use = false; }
@@ -394,7 +440,7 @@ function syncCars(dt) {
   G.show?.update(dt, now);
   race.karts.forEach((k, i) => {
     const m = G.cars[i], u = m.userData, fx = Math.sin(k.a), fz = Math.cos(k.a), g = race.place(k, 0), slope = (race.place(k, 1.8).y - race.place(k, -1.8).y) / 3.6 * Math.cos(wrap(k.a - Math.atan2(g.tx, g.tz)));
-    m.position.set(k.x, k.y + UP, k.z); m.rotation.y = k.a; u.pitch = (u.pitch || 0) + (-Math.atan(slope) - (u.pitch || 0)) * (dt ? Math.min(1, dt * 12) : 1); m.rotation.x = u.pitch;
+    m.position.set(k.x, k.y + UP + (k.flat > 0 ? 0.05 : 0), k.z); m.rotation.y = k.a; u.pitch = (u.pitch || 0) + (-Math.atan(slope) - (u.pitch || 0)) * (dt ? Math.min(1, dt * 12) : 1); m.rotation.x = u.pitch;
     u.tilt.rotation.z = k.steer * 0.07 * Math.min(1, Math.abs(k.v) / 12); u.tilt.rotation.y = k.drift ? 0 : -k.steer * 0.1;
     u.wheels[0].rotation.y = u.wheels[1].rotation.y = (k.drift ? k.drift * 0.4 : -k.steer * 0.45); u.wheels.forEach(w => { w.children[0].rotation.x += k.v * dt * 2; });
     if (!dt) return; const bx = k.x - fx * 2, bz = k.z - fz * 2;
@@ -418,7 +464,8 @@ function hud() {
   G.humans.forEach((k, i) => {
     const h = G.huds[i], set = (el, v) => { if (h.was[el] !== v) { h.was[el] = v; h[el].innerHTML = v; } };
     set('pos', k.done ? '' : ordHtml(k.place)); set('lap', k.done ? '' : `Lap ${clamp(Math.floor(k.prog / track.path.len) + 1, 1, race.laps)}/${race.laps}`);
-    set('item', race.items && !k.done ? slot(k) : ''); if (h.until && now > h.until) { h.until = 0; h.msg.textContent = ''; }
+    const gone = h.lost && (now - h.lost.t) / 1000; if (gone > 0.75 || k.item || k.next) h.lost = null;
+    set('item', !race.items || k.done ? '' : h.lost ? lostSlot(k, h.lost.what, gone) : slot(k, race.items.kinds)); const fog = (k.fog || 0).toFixed(2); if (h.was.fog !== fog) h.haze.opacity = h.was.fog = fog; if (h.until && now > h.until) { h.until = 0; h.msg.textContent = ''; }
   });
 }
 // A checkered strip across a road that runs in direction "a"
@@ -435,14 +482,18 @@ function drawMap() {
 function aim(c, k, dt, rear) {
   const u = c.userData, q = 1 - Math.exp(-6 * dt); u.a += wrap(k.m + wrap(k.a - k.m) * 0.4 - u.a) * q; // look mostly where the car is going, so a drift shows its side
   if (k.done && !calm && !world.tunnel[k.i]) u.a += dt * 0.9;
-  const a = u.a, back = 8.8, behind = k.done ? k.y : race.place(k, -back).y, y = Math.max(k.y * 0.6 + behind * 0.4, behind);
-  u.y += (y + 4.3 - u.y) * (1 - Math.exp(-9 * dt)); u.fov += ((calm ? 0 : k.auto > 0 ? 24 : k.boost > 0 ? 9 : 0) - u.fov) * q;
+  const a = u.a, big = ease(k.grown || 0), back = 8.8 + 5.5 * big, behind = k.done ? k.y : race.place(k, -back).y, y = Math.max(k.y * 0.6 + behind * 0.4, behind);
+  u.y += (y + 4.3 + 3.4 * big - u.y) * (1 - Math.exp(-9 * dt)); u.fov += ((calm ? 0 : k.auto > 0 ? 24 : k.boost > 0 ? 9 : 0) - u.fov) * q;
   if (rear) { // looking back: the camera hops in front of the car and turns around
-    const f = race.place(k, back).y, r = race.place(k, -8).y; c.position.set(k.x + Math.sin(a) * back, Math.max(k.y * 0.6 + f * 0.4, f) + 4.3, k.z + Math.cos(a) * back); return c.lookAt(k.x - Math.sin(a) * 6, r * 0.6 + k.y * 0.4 + 1.6, k.z - Math.cos(a) * 6);
+    const f = race.place(k, back).y, r = race.place(k, -8).y; c.position.set(k.x + Math.sin(a) * back, Math.max(k.y * 0.6 + f * 0.4, f) + 4.3 + 3.4 * big, k.z + Math.cos(a) * back); return c.lookAt(k.x - Math.sin(a) * 6, r * 0.6 + k.y * 0.4 + 1.6, k.z - Math.cos(a) * 6);
   }
   c.position.set(k.x - Math.sin(a) * back, u.y, k.z - Math.cos(a) * back); const ah = k.done ? k.y : race.place(k, 6).y; c.lookAt(k.x + Math.sin(a) * 6, ah * 0.6 + k.y * 0.4 + 1.6, k.z + Math.cos(a) * 6);
+  const s = (now - (k.shake || -1e4)) / 350; if (s < 1 && !calm) c.position.y += 0.3 * Math.sin(s * 21) * (1 - s);
 }
+// Mud, cacti and splats are invisible to players in learning mode.
+const traps = on => { for (const m of world.traps) m.visible = on; G.show?.splats(on); };
 function drawRace() {
+  traps(!G.humans.every(k => k.learn));
   if (G.intro > 0) { // swoop down from the drawing to the start line
     const t = ease(clamp((2.9 - G.intro - 0.5) / 2.2, 0, 1)), to = G.cams[0]; world.mood({}, 0, 1); TOPCAM.position.set(0, SCALE * SH / scale / 2 / Math.tan(20 * Math.PI / 180), 0.01); TOPCAM.up.set(0, 0, -1); TOPCAM.lookAt(0, 0, 0.01);
     cam.fov = 40 + 20 * t; cam.position.lerpVectors(TOPCAM.position, to.position, t); cam.position.y = TOPCAM.position.y + (to.position.y - TOPCAM.position.y) * (1 - (1 - t) ** 1.6); cam.quaternion.slerpQuaternions(TOPCAM.quaternion, to.quaternion, t * t); return draw(world.scene, cam, 0, 0, SW, SH);
@@ -453,8 +504,8 @@ function drawRace() {
   }
   const L = LAYOUT[G.humans.length];
   G.humans.forEach((k, i) => {
-    const c = G.cams[i], [x, y, w, h] = L[i]; race.karts.forEach((o, j) => { G.cars[j].visible = o === k || G.cars[j].position.distanceTo(c.position) > 5.2; }); // a car right at the camera would block the view
-    world.mood(c.userData.mood ||= {}, world.look[k.i], 0.045);
+    const c = G.cams[i], [x, y, w, h] = L[i]; race.karts.forEach((o, j) => { G.cars[j].visible = o === k || G.cars[j].position.distanceTo(c.position) > (o.big ? 4.2 : 5.2); }); // a car right at the camera would block the view
+    c.userData.smoke = k.fog || 0; (c.userData.mood ||= {}).smoke = c.userData.smoke; world.mood(c.userData.mood, world.look[k.i], 0.045); traps(!k.learn);
     c.fov = (L.length === 2 ? 44 : 60) + c.userData.fov; draw(world.scene, c, x * SW, y * SH, w * SW, h * SH);
   });
 }
@@ -469,7 +520,7 @@ function results() {
 }
 const saveLabel = () => G.full ? `Full! Throw one away first` : track.saved ? 'Saved!' : 'Save this track';
 function keep() { if (track.saved) return; if (save(track)) { track.saved = true; G.full = false; } else G.full = true; }
-const nextUp = () => gp.round >= RACES ? 'See who won' : gp.round < players.length ? `Next: P${gp.round + 1} draws` : 'Next: surprise track';
+const nextUp = () => gp.round >= RACES ? 'See who won' : `Next: ${upNext() ? plain(upNext().name) : 'surprise track'}`;
 function resultsStep() {
   const items = gp ? [nextUp(), saveLabel()] : [newTrack(), 'Race again', saveLabel(), 'Main menu'];
   html(`<div class="screen side"><div class="panel"><h1>${COLORS[G.star.color].name} wins!</h1>${gp ? `<p>Race ${gp.round} of ${RACES}</p>` : ''}${G.rows}${list(items)}${track.saved && !store.lasting ? '<p>Kept until you close the game</p>' : ''}</div></div>`);
@@ -487,7 +538,7 @@ function finalStep() {
   html(`<div class="screen side"><div class="panel"><p>Grand Prix champion</p><h1>${COLORS[G.star.color].name}!</h1>${G.rows}${list(['New Grand Prix', saveLabel(), 'Main menu'])}</div></div>`);
   if (!calm && Math.random() < 0.5) bit(G.star.x + (Math.random() - 0.5) * 7, G.star.y + 6.5, G.star.z + (Math.random() - 0.5) * 7, pickOne(RAIN), 0.35, 1.5, 1, 2);
   if (now - since < 900) return; if (!someoneHere()) { if ([...devs.values()].some(d => d.hit.a)) toJoin(); return; }
-  const k = choose(3); if (k < 0) return; if (k === 0) return startGP(); if (k === 1) return keep(); toMenu();
+  const k = choose(3); if (k < 0) return; if (k === 0) return toRules(); if (k === 1) return keep(); toMenu();
 }
 
 // ---- Main loop --------------------------------------------------------------
@@ -495,10 +546,10 @@ let last = 0;
 function frame(t, render = true) {
   const raw = (t - last) / 1000, dt = clamp(raw, 0, 0.05); last = t; now = t; devs = poll(now);
   for (const d of devs.values()) if (Object.values(d.hit).some(Boolean)) { snd.unlock(); break; }
-  if (mode === 'join') joinStep(); else if (mode === 'menu') menuStep(); else if (mode === 'saved') savedStep(); else if (mode === 'settings') settingsStep(); else if (mode === 'draw') drawStep(dt); else raceStep(dt);
+  if (mode === 'join') joinStep(); else if (mode === 'menu') menuStep(); else if (mode === 'saved') savedStep(); else if (mode === 'settings') settingsStep(); else if (mode === 'rules') rulesStep(); else if (mode === 'draw') drawStep(dt); else raceStep(dt);
   snd.hush(mode === 'race' && !race.go); snd.hum(mode === 'race' && !paused && !G.intro ? G.humans.map(k => k.done ? null : clamp(Math.abs(k.v) / TOP, 0, 1.4)) : []);
   if (!render) return;
-  if (mode === 'join') drawJoin(t / 1000); else if (mode === 'menu' || mode === 'saved' || mode === 'settings') flyover(t / 1000); else if (mode === 'draw') drawSheet(); else drawRace();
+  if (mode === 'join') drawJoin(t / 1000); else if (mode === 'menu' || mode === 'saved' || mode === 'settings' || mode === 'rules') flyover(t / 1000); else if (mode === 'draw') drawSheet(); else drawRace();
   slow = mode !== 'draw' && raw > 0.024 && raw < 0.3 ? slow + 1 : Math.max(0, slow - 1); // if the computer can't keep up, draw a slightly softer picture
   if (slow > 90 && quality > 0.5) { quality *= 0.82; slow = 0; resize(); }
 }

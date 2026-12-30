@@ -37,6 +37,9 @@ export function randomDrawing(rng = Math.random, only) {
   const pts = tidy(curve(200, t => [150 * Math.cos(t * T), 78 * Math.sin(t * T)])); return { pts, track: buildTrack(pts), kind: 'oval' };
 }
 
+// ---- Names ------------------------------------------------------------------
+export const CITIES = 'London, Tokyo, Cairo, Lima, Oslo, Nairobi, Toronto, Sydney, Mumbai, Paris, Reykjavik, Havana, Seoul, Marrakesh, Lisbon, Dakar, Caracas, Helsinki, Hanoi, Denver, Mombasa, Kyoto, Prague, Quito, Accra, Auckland, Istanbul, Tbilisi, Chicago, Montevideo, Kathmandu, Naples, Cusco, Bergen, Samarkand, Cape Town, Manila, Warsaw, Timbuktu, Honolulu, Antananarivo, Dublin, Ulaanbaatar, Santiago, Bangkok, Krakow, Windhoek, Perth, Tulsa, Muscat, Salzburg, Tallinn, Jakarta, Athens, Almaty, Kigali, Winnipeg, Galway, Osaka, Suva, Chattanooga, Frankfurt, New Braunfels, Charlotte'.split(', ');
+
 // ---- Saved tracks -----------------------------------------------------------
 const KEY = 'doodle-derby-tracks'; export const MOST = 80;
 let list = null; export const store = { lasting: true };
@@ -45,8 +48,10 @@ export function saved() {
   return list;
 }
 function write() { try { localStorage.setItem(KEY, JSON.stringify(list)); store.lasting = true; } catch { store.lasting = false; } }
-export function save(t) { if (saved().length >= MOST) return false; list.unshift({ name: t.name, color: t.color, pts: t.pts, paint: t.paint || [] }); write(); return true; }
-// Settings that are remembered: drift, abilities, cars, music and sounds
+// A second track with the same name becomes "London 2", then "London 3" and so on.
+const fresh = name => { let n = 1, s = name; while (saved().some(t => t.name === s)) s = `${name} ${++n}`; return s; };
+export function save(t) { if (saved().length >= MOST) return false; t.name = fresh(t.name); list.unshift({ name: t.name, color: t.color, pts: t.pts, paint: t.paint || [] }); write(); return true; }
+// Settings that are remembered: abilities, cars, music, sounds, and the last Grand Prix rules
 export function setting(name, usual) { try { return localStorage.getItem('doodle-derby-' + name) ?? usual; } catch { return usual; } }
 export function keepSetting(name, v) { try { localStorage.setItem('doodle-derby-' + name, v); } catch { /* only for this game, then */ } return v; }
 export function forget(i) { saved().splice(i, 1); write(); }

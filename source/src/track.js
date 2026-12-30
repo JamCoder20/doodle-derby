@@ -21,9 +21,9 @@ export function resample(raw, step = 2) {
   }
   return { p, len, N, ds };
 }
-function relax(p, times, only) {
+function relax(p, times) {
   const n = p.length;
-  for (let m = 0; m < times; m++) p = p.map((c, i) => { if (only && !only[i]) return c; const a = p[(i + n - 1) % n], b = p[(i + 1) % n]; return [(a[0] + 2 * c[0] + b[0]) / 4, (a[1] + 2 * c[1] + b[1]) / 4]; });
+  for (let m = 0; m < times; m++) p = p.map((c, i) => { const a = p[(i + n - 1) % n], b = p[(i + 1) % n]; return [(a[0] + 2 * c[0] + b[0]) / 4, (a[1] + 2 * c[1] + b[1]) / 4]; });
   return p;
 }
 function radii(p, ds) {
@@ -50,16 +50,6 @@ function open(r) {
     }
     if (!any) break;
     r = resample(relax(p.map((c, i) => { const v = push[i], n = v[2] || 1; return [clamp(c[0] + v[0] / n, -PEN.x, PEN.x), clamp(c[1] + v[1] / n, -PEN.z, PEN.z)]; }), 1));
-  }
-  return r;
-}
-// Widens every bend that is too tight, leaving the rest of the drawing alone.
-function soften(r) {
-  for (let k = 0; k < 260; k++) {
-    const R = radii(r.p, r.ds), n = r.N, mark = new Uint8Array(n); let any = false;
-    for (let i = 0; i < n; i++) if (R[i] < R_MIN) { any = true; for (let o = -9; o <= 9; o++) mark[(i + o + n) % n] = 1; }
-    if (!any) return r;
-    r = resample(relax(r.p, 6, mark)); if (r.len < 90) return r;
   }
   return r;
 }
@@ -98,14 +88,14 @@ function spread(r) {
   }
   return r;
 }
-// Decides which road goes on top, once for each place where roads meet, so a bridge never swaps halfway.
+// Finds the places where roads meet. Each one is a list of pairs with the part drawn earlier first. Null when a bridge would have to swap halfway.
 function layers(pairs, N) {
   const all = new Set(pairs.flatMap(([i, j]) => [i * N + j, j * N + i])), seen = new Set(), out = [];
   for (const [i, j] of pairs) {
     if (seen.has(i * N + j) || seen.has(j * N + i)) continue;
-    const todo = [[i, j]]; seen.add(i * N + j);
+    const todo = [[i, j]], one = []; seen.add(i * N + j); out.push(one);
     while (todo.length) {
-      const [a, b] = todo.pop(); out.push([a, b]);
+      const [a, b] = todo.pop(); one.push([a, b]);
       for (const [c, d] of [[a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1], [a + 1, b + 1], [a - 1, b - 1], [a + 1, b - 1], [a - 1, b + 1]]) {
         const u = (c + N) % N, v = (d + N) % N, k = u * N + v;
         if (all.has(k) && !seen.has(k)) { if (seen.has(v * N + u)) return null; seen.add(k); todo.push([u, v]); }
@@ -114,20 +104,33 @@ function layers(pairs, N) {
   }
   return out;
 }
-// Lifts the part drawn later over the part drawn earlier, with gentle ramps. Null when it is too knotted.
-function lift(r) {
-  const { N, ds } = r, pairs = layers(touching(r, 2 * WALL + 0.6), N), h = new Float64Array(N), drop = SLOPE * ds;
-  if (!pairs) return null;
-  let done = !pairs.length;
+// How high every bit of road has to be, with gentle ramps, when the second one of each pair goes on top.
+const TALLEST = 34;
+function climb(pairs, N, ds) {
+  const h = new Float64Array(N), drop = SLOPE * ds; let done = !pairs.length;
   for (let k = 0; k < 40 && !done; k++) {
     done = true;
     for (const [i, j] of pairs) if (h[j] < h[i] + LIFT - 1e-6) { h[j] = h[i] + LIFT; done = false; }
     for (let t = 1; t < 2 * N; t++) { const i = t % N, a = (t - 1) % N; h[i] = Math.max(h[i], h[a] - drop); }
     for (let t = 2 * N - 2; t >= 0; t--) { const i = t % N, a = (t + 1) % N; h[i] = Math.max(h[i], h[a] - drop); }
-    if (Math.max(...h) > 27) return null;
+    if (k > 3 && Math.max(...h) > TALLEST) break;
   }
-  if (!done) return null;
-  let q = Array.from(h, v => [v, 0]); q = relax(q, 22); const H = q.map(v => v[0]);
+  const top = Math.max(...h); return { h, top, ok: done && top <= TALLEST, sum: h.reduce((a, b) => a + b, 0) };
+}
+// Lifts the part drawn later over the part drawn earlier. If that would stack bridges too high, some of them swap over and under, which keeps the shape as it was drawn.
+function lift(r) {
+  const { N, ds } = r, spots = layers(touching(r, 2 * WALL + 0.6), N); if (!spots) return null;
+  const pick = u => spots.flatMap((s, n) => u[n] ? s : s.map(([i, j]) => [j, i])); let pairs, c;
+  for (const first of [() => 1, () => 0, n => n % 2]) {
+    let up = spots.map((_, n) => first(n)); pairs = pick(up); c = climb(pairs, N, ds);
+    for (let k = 0; k < 12 && !c.ok; k++) { // each round makes the one swap that helps most
+      let best = null; for (let n = 0; n < spots.length; n++) { const u = up.slice(); u[n] ^= 1; const q = pick(u), d = climb(q, N, ds); if (!best || d.top < best.d.top - 0.01 || (d.top < best.d.top + 0.01 && d.sum < best.d.sum)) best = { u, q, d }; if (d.ok) break; }
+      if (!best || (best.d.top > c.top - 0.01 && best.d.sum >= c.sum)) break; up = best.u; pairs = best.q; c = best.d;
+    }
+    if (c.ok) break;
+  }
+  if (!c.ok) return null;
+  let q = Array.from(c.h, v => [v, 0]); q = relax(q, 22); const H = q.map(v => v[0]);
   for (const [i, j] of pairs) if (H[j] - H[i] < 6.6) return null;
   return { h: H, pairs };
 }
@@ -155,11 +158,10 @@ export function buildTrack(pts) {
   if (pts.length < 8) return { error: 'small' };
   let r = resample(relax(resample(pts).p, 14));
   for (let tries = 0; tries < 14; tries++) {
-    r = open(r); r = spread(r); r = open(r); r = soften(r);
-    if (r.len < MIN_LEN * 0.8) return { error: 'small' };
-    const L = lift(r), R = radii(r.p, r.ds);
-    if (L && Math.min(...R) > R_MIN * 0.85) return { path: toPath(r, L.h), bridges: crossings(r.p).length, laps: r.len > 1500 ? 2 : 3, pairs: L.pairs };
-    r = resample(relax(r.p, 60 + tries * 60)); // too knotted: loosen the whole line a little and try again
+    r = open(spread(open(r))); if (r.len < MIN_LEN * 0.8) return { error: 'small' };
+    const L = lift(r);
+    if (L && Math.min(...radii(r.p, r.ds)) > R_MIN * 0.85) return { path: toPath(r, L.h), bridges: crossings(r.p).length, laps: r.len > 1500 ? 2 : 3, pairs: L.pairs };
+    r = resample(relax(r.p, 20 + tries * 40)); // too knotted: loosen the whole line a little and try again
   }
   return { error: 'knot' };
 }
