@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SCALE, PAGE, PEN, HALF, WALL, MAX_INK, MIN_LEN, buildTrack, closeLine, lengthOf, resample } from './track.js';
-import { Race, TOP, YELLOW, GREEN, DRAFT } from './race.js';
+import { Race, TOP, YELLOW, GREEN, DRAFT, WIDER } from './race.js';
 import { CITIES, randomDrawing, tidy, saved, save, forget, store, setting, keepSetting } from './library.js';
 import { THEMES, tile } from './themes.js';
 import { zoneGrid, themeAt, randomPaint, BRUSH, GW, GH, fillGaps } from './paint.js';
@@ -338,11 +338,11 @@ function startRace(fresh) {
   // Computer cars fill the grid and line up in front, so there is always someone to chase.
   race = new Race(track, [...rest.slice(0, cpus ? GRID - players.length : 0).map((c, i) => ({ color: c, car: gp ? gp.rides[i] : ride(), human: false })), ...players.map((p, i) => ({ color: p.color, car: p.car, human: true, player: i, learn: p.learn }))], Math.random, world.danger, abilities && (gp ? gp.kinds : true), hard);
   const group = new THREE.Group(); world.scene.add(group);
-  const cars = race.karts.map(k => { const m = makeCar(k.color, k.human ? k.player + 1 : 0, CARS[k.car][0]); group.add(m); return m; }); race.pads.forEach(p => group.add(makePad(track.path, p)));
+  const cars = race.karts.map(k => { const m = makeCar(k.color, k.human ? k.player + 1 : 0, CARS[k.car][0]); group.add(m); return m; }); const pads = [1, WIDER].map(size => { const g = new THREE.Group(); race.pads.forEach(p => g.add(makePad(track.path, p, size))); group.add(g); return g; });
   const fx = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 400); fx.frustumCulled = false; fx.count = 0; fx.setColorAt(0, new THREE.Color('#fff')); group.add(fx);
   const skid = new THREE.InstancedMesh(SKID, SKIDM, 500); skid.frustumCulled = false; skid.count = 0; skid.renderOrder = 3; group.add(skid);
   const humans = race.karts.filter(k => k.human);
-  G = { group, cars, fx, skid, skidN: 0, bits: [], humans, count: 3.9, intro: fresh ? 2.9 : 0, cams: humans.map(k => { const c = new THREE.PerspectiveCamera(60, 1, 0.3, 2600); c.userData = { a: k.a, y: k.y + 5, fov: 0 }; return c; }) };
+  G = { group, cars, pads, fx, skid, skidN: 0, bits: [], humans, count: 3.9, intro: fresh ? 2.9 : 0, cams: humans.map(k => { const c = new THREE.PerspectiveCamera(60, 1, 0.3, 2600); c.userData = { a: k.a, y: k.y + 5, fov: 0 }; return c; }) };
   if (race.items) G.show = new Show(group, world, race, cars, bit, k => THEMES[world.look[k.i]].dust);
   setMode('race'); G.cams.forEach((c, i) => { for (let n = 0; n < 60; n++) aim(c, humans[i], 0.05); }); syncCars(0);
   if (fresh) { snd.play('turbo'); ui.innerHTML = `<div class="title"><h1>${plain(track.name)}</h1><p>${track.laps} ${track.laps > 1 ? 'laps' : 'lap'}${track.bridges ? `, ${track.bridges} ${track.bridges > 1 ? 'bridges' : 'bridge'}` : ''}</p></div><div id="over"></div>`; } else raceHud();
@@ -490,13 +490,13 @@ function aim(c, k, dt, rear) {
   c.position.set(k.x - Math.sin(a) * back, u.y, k.z - Math.cos(a) * back); const ah = k.done ? k.y : race.place(k, 6).y; c.lookAt(k.x + Math.sin(a) * 6, ah * 0.6 + k.y * 0.4 + 1.6, k.z + Math.cos(a) * 6);
   const s = (now - (k.shake || -1e4)) / 350; if (s < 1 && !calm) c.position.y += 0.3 * Math.sin(s * 21) * (1 - s);
 }
-// Mud, cacti and splats are invisible to players in learning mode.
-const traps = on => { for (const m of world.traps) m.visible = on; G.show?.splats(on); };
+// Mud, cacti and splats are invisible to players in learning mode, and they see bigger speed arrows.
+const traps = on => { for (const m of world.traps) m.visible = on; G.show?.splats(on); G.pads[0].visible = on; G.pads[1].visible = !on; };
 function drawRace() {
   traps(!G.humans.every(k => k.learn));
   if (G.intro > 0) { // swoop down from the drawing to the start line
     const t = ease(clamp((2.9 - G.intro - 0.5) / 2.2, 0, 1)), to = G.cams[0]; world.mood({}, 0, 1); TOPCAM.position.set(0, SCALE * SH / scale / 2 / Math.tan(20 * Math.PI / 180), 0.01); TOPCAM.up.set(0, 0, -1); TOPCAM.lookAt(0, 0, 0.01);
-    cam.fov = 40 + 20 * t; cam.position.lerpVectors(TOPCAM.position, to.position, t); cam.position.y = TOPCAM.position.y + (to.position.y - TOPCAM.position.y) * (1 - (1 - t) ** 1.6); cam.quaternion.slerpQuaternions(TOPCAM.quaternion, to.quaternion, t * t); return draw(world.scene, cam, 0, 0, SW, SH);
+    cam.fov = 40 + 20 * t; cam.position.lerpVectors(TOPCAM.position, to.position, t); cam.position.y = TOPCAM.position.y + (to.position.y - TOPCAM.position.y) * (1 - (1 - t) ** 1.6); cam.quaternion.slerpQuaternions(TOPCAM.quaternion, to.quaternion, t * t); cam.near = Math.max(0.5, (cam.position.y - 90) * 0.5); draw(world.scene, cam, 0, 0, SW, SH); cam.near = 0.5; return; // looking from closer by keeps the ground from flickering through the road
   }
   if (mode === 'results' || mode === 'final') {
     world.mood(G.mood ||= {}, world.look[G.star.i], 0.05); const w = G.star, t = calm ? 0.6 : (now - since) / 2600, a = w.a + 0.55 + Math.sin(t) * 0.35, rx = Math.cos(a), rz = -Math.sin(a);

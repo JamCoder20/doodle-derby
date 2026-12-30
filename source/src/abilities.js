@@ -87,8 +87,8 @@ class Clearing {
           if (!h) this.held.set(key, h = { m, n, M: M.clone(), k: 1, cuts: [] }); h.cuts.push([cut, p.l]);
         }
       } else if (m.userData.rock) {
-        const p = m.geometry.attributes.position, R = this.rocks.get(m) || { all: p.array.slice(), cuts: new Map() }, list = []; this.rocks.set(m, R);
-        for (let i = 0; i < p.count; i += 3) { const a = R.all, j = i * 3, y = (a[j + 1] + a[j + 4] + a[j + 7]) / 3, q = hit((a[j] + a[j + 3] + a[j + 6]) / 3, (a[j + 2] + a[j + 5] + a[j + 8]) / 3, 6.4); if (q && y < q.y + 6.8 && y > q.y - 1) list.push(j); }
+        const [wide, high] = m.userData.rock, p = m.geometry.attributes.position, R = this.rocks.get(m) || { all: p.array.slice(), cuts: new Map() }, list = []; this.rocks.set(m, R);
+        for (let i = 0; i < p.count; i += 3) { const a = R.all, j = i * 3, y = (a[j + 1] + a[j + 4] + a[j + 7]) / 3, q = hit((a[j] + a[j + 3] + a[j + 6]) / 3, (a[j + 2] + a[j + 5] + a[j + 8]) / 3, wide); if (q && y < q.y + high && y > q.y - 1) list.push(j); }
         if (list.length) R.cuts.set(cut, { list, on: false });
       }
     }

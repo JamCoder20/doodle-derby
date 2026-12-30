@@ -43,8 +43,15 @@ export const CITIES = 'London, Tokyo, Cairo, Lima, Oslo, Nairobi, Toronto, Sydne
 // ---- Saved tracks -----------------------------------------------------------
 const KEY = 'doodle-derby-tracks'; export const MOST = 80;
 let list = null; export const store = { lasting: true };
+// Tracks from before the city names get a city too, once. Only the name changes: the drawing and the paint stay as they are.
+const isCity = n => CITIES.includes(n.replace(/ \d+$/, ''));
+function modern(v) {
+  const old = Array.isArray(v) ? v.filter(t => t && typeof t.name === 'string' && !isCity(t.name)) : []; if (!old.length) return;
+  for (const t of old) { const free = CITIES.filter(c => !v.some(o => o?.name === c)), from = free.length ? free : CITIES, c = from[Math.random() * from.length | 0]; let n = 1, s = c; while (v.some(o => o?.name === s)) s = `${c} ${++n}`; t.name = s; }
+  try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* they get a city again next time */ }
+}
 export function saved() {
-  if (!list) { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); list = Array.isArray(v) ? v.filter(t => t && typeof t.name === 'string' && Number.isInteger(t.color) && t.color >= 0 && t.color < 8 && Array.isArray(t.pts) && t.pts.length > 7 && t.pts.every(q => Array.isArray(q) && q.length >= 2 && Number.isFinite(q[0]) && Number.isFinite(q[1])) && goodPaint(t.paint)).map(t => ({ ...t, pts: t.pts.map(q => [q[0], q[1]]) })) : []; } catch { list = []; store.lasting = false; } }
+  if (!list) { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); modern(v); list = Array.isArray(v) ? v.filter(t => t && typeof t.name === 'string' && Number.isInteger(t.color) && t.color >= 0 && t.color < 8 && Array.isArray(t.pts) && t.pts.length > 7 && t.pts.every(q => Array.isArray(q) && q.length >= 2 && Number.isFinite(q[0]) && Number.isFinite(q[1])) && goodPaint(t.paint)).map(t => ({ ...t, pts: t.pts.map(q => [q[0], q[1]]) })) : []; } catch { list = []; store.lasting = false; } }
   return list;
 }
 function write() { try { localStorage.setItem(KEY, JSON.stringify(list)); store.lasting = true; } catch { store.lasting = false; } }

@@ -9,6 +9,7 @@ export const YELLOW = 0.6, GREEN = 1.2; // seconds of drifting for the small and
 const SLIDE = { grip: 2.35, slip: 0.95, back: 4 };
 // Hard computer cars: a higher top speed, less waiting for players when they lead, more catching up when they trail, start boosts, drafting, and quick use of abilities.
 const HARD = { skill: 0.96, lead: 30, soft: 170, least: -0.12, most: 0.11 };
+export const PAD = 2.65, WIDER = 1.4; // how close to a speed arrow counts, and how much bigger the arrows are in learning mode
 const HELP = 0.3; // learning mode: how much of the steering the road does for you
 const TURN = 2.25, SIDE = 1.5; // how close to the rail the middle of a car can get
 
@@ -160,13 +161,13 @@ export class Race {
         }
       }
       if ((inp || (this.hard && !k.done)) && this.go) this.tow(k, dt); else k.draft = 0;
-      k.y = this.place(k, 0).y; // cars always stay on the road
+      k.y = k.cut ? this.place(k, 0).y : T.at(k.prog).y; // cars always stay on the road
       // Facing backwards for a while: set the car down facing the right way.
       if (inp && this.go && Math.abs(wrap(k.a - road)) > 1.9 && k.v > -1) {
         if ((k.wrong += dt) > 2.5) { k.wrong = 0; k.a = k.m = road; k.drift = 0; k.v = 0; const p = this.place(k, 0); k.x = p.x; k.z = p.z; if (!k.cut) this.locate(k); this.emit('rescue', k); }
       } else k.wrong = 0;
       k.padT = Math.max(0, (k.padT || 0) - dt);
-      if (!k.done && !(k.padT > 0)) for (const p of k.cut ? [] : this.pads) if (Math.abs(p.y - k.y) < 2.5 && (p.x - k.x) ** 2 + (p.z - k.z) ** 2 < 7) { this.push(k, 0.9, 1.36); k.padT = 0.6; this.emit('pad', k); }
+      if (!k.done && !(k.padT > 0)) for (const p of k.cut ? [] : this.pads) if (Math.abs(p.y - k.y) < 2.5 && (p.x - k.x) ** 2 + (p.z - k.z) ** 2 < (k.learn ? PAD * WIDER : PAD) ** 2) { this.push(k, 0.9, 1.36); k.padT = 0.6; this.emit('pad', k); }
       if (!k.done && k.prog >= this.goal) { k.done = ++this.finished; k.time = this.t; this.emit('finish', k); if (k.human && !this.humanDoneAt) this.humanDoneAt = this.t; }
     }
     this.items?.step(dt); this.bumpKarts(); this.rank();

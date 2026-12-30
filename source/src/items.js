@@ -10,12 +10,14 @@ const FIRST = { splat: 39, boost: 30, shield: 13, smoke: 10, gun: 4, super: 4 };
 const BOOST = KINDS.indexOf('boost'), SMOKE = KINDS.indexOf('smoke');
 // What a box holds. Splats and smoke are no use in last place, where nobody is behind. Cars further back get strong things more often, but anything else can still turn up.
 // kinds: the abilities that take part.
-export function draw(place, cars, rng, kinds = KINDS) {
+export const LEARN = 2; // learning mode: how many times more often super speed turns up
+export function draw(place, cars, rng, kinds = KINDS, learn = false) {
   const mid = 0.1 + 0.75 * (place - 1) / Math.max(1, cars - 1);
   const odds = KINDS.map((k, i) => place === 1 ? FIRST[k] || 0 : place === cars && (k === 'splat' || k === 'smoke') ? 0 : 0.1 + Math.exp(-((i / (KINDS.length - 1) - mid) ** 2) / 0.18));
   odds[KINDS.indexOf('first')] = 0; KINDS.forEach((k, i) => { if (!kinds.includes(k)) odds[i] = 0; }); if (!odds.some(o => o > 0)) return kinds[Math.floor(rng() * kinds.length)]; // nothing picked suits this place, so any of them will do
   // the first place missile has its own rule, below
   if (place === 2 && odds[SMOKE] && odds[BOOST]) { const some = Math.min(odds[SMOKE], 0.04 * odds.reduce((a, b) => a + b)); odds[SMOKE] -= some; odds[BOOST] += some; } // in second place, 4 in 100 boxes hold a boost instead of smoke
+  if (learn) odds[KINDS.indexOf('super')] *= LEARN;
   let r = rng() * odds.reduce((a, b) => a + b); return KINDS[odds.findIndex(o => (r -= o) < 0)] || 'boost';
 }
 // First place missiles are rare: usually one or two in a whole race, sometimes none or three. Each turns up at its own surprise moment, told as a part of the race.
@@ -44,12 +46,18 @@ export function findCut(P, s) {
       if (q) { L += Math.hypot(p.x - q.x, p.z - q.z); q.a = Math.atan2(p.x - q.x, p.z - q.z); if (i > 1 && Math.abs(wrap(q.a - pts[i - 2].a)) > 1.5 / 14) continue next; }
       p.l = L; pts.push(p);
     }
-    if (far - L < 28 || far - L > 220) continue; pts[n].a = pts[n - 1].a; // worth it, but never half the track
+    if (far - L < 28 || far - L > 220) continue; if (P.land && !drape(P, pts, A, B)) continue; pts[n].a = pts[n - 1].a; // worth it, but never half the track
     // Roads that it meets on the way are either level with it or high above or below.
     for (let i = 0; i < P.N; i += 2) { const o = ((i * P.ds - s0) % P.len + P.len) % P.len; if (o < 40 || Math.abs(o - far) < 40 || o > P.len - 40) continue; for (let k = 0; k <= n; k += 4) { const d = Math.abs(P.h[i] - pts[k].y); if (d > 1 && d < 6 && (P.x[i] - pts[k].x) ** 2 + (P.z[i] - pts[k].z) ** 2 < (P.wall[i] + CUT + 1) ** 2) continue next; } }
     return { s0: (s0 % P.len + P.len) % P.len, far, L, pts, t: 0, life: 5 + L / 24 };
   }
   return null;
+}
+// In the hills a shortcut runs over the ground, and climbs gently where a hill is steep. It goes straight through a mountain, which is hollow. False when the way is too steep.
+function drape(P, pts, A, B) {
+  const n = pts.length - 1, up = A.y - P.land(A.x, A.z), to = B.y - P.land(B.x, B.z), y = pts.map((p, i) => { const e = ease(i / n), q = pts[Math.min(n, i + 1)], o = pts[Math.max(0, i - 1)], l = Math.hypot(q.x - o.x, q.z - o.z) || 1, sx = -(q.z - o.z) / l * CUT, sz = (q.x - o.x) / l * CUT; return Math.max(P.land(p.x, p.z) + up * (1 - e) + to * e, i > 4 && i < n - 4 ? Math.max(P.land(p.x + sx, p.z + sz), P.land(p.x - sx, p.z - sz)) + 0.1 : -99); }), was = y.slice();
+  for (let i = 1; i <= n; i++) y[i] = Math.max(y[i], y[i - 1] - 0.45 * (pts[i].l - pts[i - 1].l)); for (let i = n - 1; i >= 0; i--) y[i] = Math.max(y[i], y[i + 1] - 0.45 * (pts[i + 1].l - pts[i].l));
+  if (up < 0 || to < 0 || y[0] > A.y + 0.3 || y[n] > B.y + 0.3 || y.some((v, i) => v > was[i] + 9)) return false; pts.forEach((p, i) => { p.y = y[i]; }); pts[0].y = A.y; pts[n].y = B.y; return true;
 }
 // Place on a shortcut: l along it, d to the right.
 export function cutAt(c, l, d = 0) {
@@ -70,7 +78,7 @@ export class Items {
   // What a car gets from a box. When a first place missile is due, the next car in the back half finds it.
   prize(k) {
     const R = this.race, n = R.karts.length; if (k.place > n / 2 && k.place > 1 && Math.max(...R.karts.map(o => o.prog)) / R.goal > this.gold[0]) { this.gold.shift(); return 'first'; }
-    return draw(k.place, n, R.rng, this.kinds);
+    return draw(k.place, n, R.rng, this.kinds, k.learn);
   }
   // Uses what the car is holding. It always does something: a missile with nobody to chase just flies away.
   use(k) {

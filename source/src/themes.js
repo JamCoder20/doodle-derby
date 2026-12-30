@@ -47,7 +47,7 @@ export function archGeo(P, on, rnd) {
   const pos = [], cols = [], tones = ['#5b566c', '#514c62', '#666078'], outer = ['#6b6580', '#5f5974', '#78718c'];
   const ring = (i, thick) => { const o = []; for (let k = 0; k <= n; k++) {
     const a = Math.PI * k / n, mid = k && k < n, r = thick ? rnd() : 0, j = mid && !thick ? 1 + (rnd() - 0.3) * 0.14 : 1, d = (10.3 + thick * (0.85 + r * 0.3)) * Math.cos(a) * j, y = (9.4 + (thick && thick * (0.8 + r * 0.6) + 0.9)) * Math.sin(a) ** (thick ? 0.6 : 0.8) * j;
-    o.push([P.x[i] - P.tz[i] * d, mid ? P.h[i] + y : -0.2, P.z[i] + P.tx[i] * d]); } return o; };
+    o.push([P.x[i] - P.tz[i] * d, mid ? P.h[i] + y : P.land ? P.h[i] - (P.flat[i] + 3) : -0.2, P.z[i] + P.tx[i] * d]); } return o; };
   const skin = (A, B, c) => { for (let k = 0; k < n; k++) { pos.push(...A[k], ...B[k], ...B[k + 1], ...A[k], ...B[k + 1], ...A[k + 1]); for (let f = 0; f < 2; f++) { col.set(c[rnd() * 3 | 0]); for (let v = 0; v < 3; v++) cols.push(col.r, col.g, col.b); } } };
   for (const r of runs) {
     const m = r.length - 1, inn = r.map(i => ring(i, 0)), out = r.map((i, q) => ring(i, 2.7 + 1.5 * Math.max(0, 1 - Math.min(q, m - q) * 3 * P.ds / 16)));
@@ -103,16 +103,17 @@ const LOOK = [null,
   () => [[4, 6.4, [part(box, '#d8443c', [0, 2.5, 0], [6, 5, 8]), part(box, '#8a2f35', [1.65, 5.8, 0], [4.6, 0.4, 8.6], [0, 0, -0.75]), part(box, '#8a2f35', [-1.65, 5.8, 0], [4.6, 0.4, 8.6], [0, 0, 0.75]), part(box, '#d8443c', [0, 5.4, 0], [2.6, 2, 7.8]), part(box, '#fff', [0, 1.6, 4.05], [2.6, 3.2, 0.1]), part(box, '#8a2f35', [0, 1.6, 4.1], [2.1, 2.7, 0.1])]], [4, 3.2, [part(cyl, '#d3d8e2', [0, 4.5, 0], [2, 9, 2]), part(ball, '#aab2c0', [0, 9, 0], [2, 1.4, 2]), part(cyl, '#b9c0cd', [0, 3, 0], [2.05, 0.3, 2.05]), part(cyl, '#b9c0cd', [0, 6, 0], [2.05, 0.3, 2.05])]], [22, 3, [part(cyl, '#8a5a34', [0, 1.3, 0], [0.45, 2.6, 0.45]), part(ball, '#48ad4b', [0, 4, 0], [2.3, 2.1, 2.3]), ...[[1.7, 4.6, 1], [-1.6, 3.6, 1.3], [0.4, 5, -1.9], [-1.3, 5.2, -0.6]].map(p => part(ball, '#ff4040', p, [0.32, 0.32, 0.32]))]], [70, 1.5, [-1, 0, 1].flatMap(i => [part(cone, '#5fae3c', [i * 0.9, 1.2, 0], [0.35, 2.4, 0.35]), part(ball, '#ffd23c', [i * 0.9 + 0.2, 1.5, 0.2], [0.16, 0.4, 0.16])])], [16, 1.8, cow()], [20, 1.4, [part(cyl, '#4f9e3d', [0, 1.3, 0], [0.11, 2.6, 0.11]), part(cyl, '#ffc61a', [0, 2.7, 0.1], [0.85, 0.12, 0.85], [H, 0, 0]), part(cyl, '#7a4a25', [0, 2.7, 0.18], [0.4, 0.12, 0.4], [H, 0, 0])]]],
 ];
 const made = [];
-export function scatter(t, zone, gapOk, clearView, rnd, scene) {
+export function scatter(t, zone, gapOk, clearView, rnd, scene, land) {
   const cells = []; for (let i = 0; i < zone.length; i++) if (zone[i] === t) cells.push(i); if (cells.length < 40) return;
   const share = Math.min(1, cells.length / (GW * GH) * 1.6), taken = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
   made[t] ||= LOOK[t]().map(([n, room, parts, reach, tall]) => [n, room, join(parts), reach || room, tall]);
-  for (const [most, room, geo, reach, tall] of made[t]) {
+  for (const [most, room, geo, reach, tall] of made[t]) { const puddle = t === 2 && geo === made[t][0][2]; // lies only where the ground is flat
     const want = Math.max(1, Math.round(most * share * (t > 2 ? 2 : 1) * 1.4)), m = new THREE.InstancedMesh(geo, mat, want); let n = 0;
     for (let tries = 0; n < want && tries < want * 14; tries++) {
       const c = cells[rnd() * cells.length | 0], x = ((c % GW + rnd()) * CELL - PAGE.x) * SCALE, z = ((Math.floor(c / GW) + rnd()) * CELL - PAGE.z) * SCALE, s = 0.85 + rnd() * 0.35, r = room * s;
       if (Math.abs(x) > PAGE.x * SCALE - r || Math.abs(z) > PAGE.z * SCALE - r || !taken.every(q => (q[0] - x) ** 2 + (q[1] - z) ** 2 > (q[2] + r) ** 2 * 0.8) || !gapOk(x, z, reach * s + 0.6) || (tall && !clearView(x, z, reach * s + 0.4))) continue;
-      taken.push([x, z, r]); m.setMatrixAt(n++, M.compose(V.set(x, 0, z), Q.setFromAxisAngle(Y, t === 1 ? Math.round(rnd() * 4) * H : rnd() * 6.283), S.set(s, s * (0.9 + rnd() * 0.25), s)));
+      let y = 0; if (land) { const q = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => land(x + a * r * (puddle ? 1.3 : 0.7), z + b * r * (puddle ? 1.3 : 0.7))); y = Math.min(...q); if (!(Math.max(...q) - y <= (puddle ? 0.05 : 1.2 + r * 0.7))) continue; } // stands on its lowest corner, never on a cliff, and only mine things stand on the mountain
+      taken.push([x, z, r]); m.setMatrixAt(n++, M.compose(V.set(x, y, z), Q.setFromAxisAngle(Y, t === 1 ? Math.round(rnd() * 4) * H : rnd() * 6.283), S.set(s, s * (0.9 + rnd() * 0.25), s)));
     }
     m.count = n; if (n) scene.add(m); else m.dispose();
   }
@@ -135,13 +136,13 @@ const KNOCK = [null,
 const bird = (body, wing, beak) => () => [part(ball, body, [0, 0.4, 0], [0.32, 0.32, 0.55]), part(ball, body, [0, 0.75, 0.42], [0.24, 0.24, 0.24]), part(cone, beak, [0, 0.72, 0.75], [0.09, 0.3, 0.09], [H, 0, 0]), part(box, wing, [0.62, 0.62, 0], [0.9, 0.07, 0.55], [0, 0, 0.45]), part(box, wing, [-0.62, 0.62, 0], [0.9, 0.07, 0.55], [0, 0, -0.45])];
 const FLOCK = [null, bird('#8b93a6', '#b9c0cf', '#ffab2e'), bird('#ff3f4f', '#2b7bff', '#ffd21a'), bird('#3a3350', '#5a4f7c', '#3a3350'), null, bird('#ffffff', '#f3ead8', '#ff8a2b')];
 export class Props {
-  constructor(P, look, zone, rnd, gapOk) {
-    this.group = new THREE.Group(); this.P = P; this.kinds = []; this.hits = 0;
+  constructor(P, look, zone, rnd, gapOk, land) {
+    this.land = land; this.group = new THREE.Group(); this.P = P; this.kinds = []; this.hits = 0;
     for (const t of [1, 2, 3, 4, 5]) {
       const list = []; for (let i = 16, side = 1; i < P.N - 18; i++) if (look[i] === t && look[i + 3] === t) { side = -side; const d = side * (P.wall[i] - 2.8 + rnd() * 0.9), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; list.push({ i, side, x, z, y: P.h[i], hx: x, hz: z, hy: P.h[i], vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); i += 9 + (rnd() * 8 | 0); if (list.length > 34) break; }
       if (list.length) this.add(KNOCK[t], list, 'knock', t);
       if (!FLOCK[t]) continue; const birds = [];
-      for (let i = 20, tries = 0; i < P.N - 20 && birds.length < 40; i += 5, tries++) { if (look[i] !== t) continue; const d = (rnd() < 0.5 ? -1 : 1) * (P.wall[i] + 3 + rnd() * 4), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; if (lookAt(zone, x, z) !== t || !gapOk(x, z, 1.5)) continue; const g = birds.length; for (let k = 0; k < 4; k++) { const bx = x + (rnd() - 0.5) * 3, bz = z + (rnd() - 0.5) * 3; birds.push({ g, x: bx, z: bz, y: 0, hx: bx, hz: bz, hy: 0, vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); } i += 26; }
+      for (let i = 20, tries = 0; i < P.N - 20 && birds.length < 40; i += 5, tries++) { if (look[i] !== t) continue; const d = (rnd() < 0.5 ? -1 : 1) * (P.wall[i] + 3 + rnd() * 4), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; if (lookAt(zone, x, z) !== t || !gapOk(x, z, 1.5)) continue; const g = birds.length; for (let k = 0; k < 4; k++) { const bx = x + (rnd() - 0.5) * 3, bz = z + (rnd() - 0.5) * 3; const by = land(bx, bz); birds.push({ g, x: bx, z: bz, y: by, hx: bx, hz: bz, hy: by, vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); } i += 26; }
       if (birds.length) this.add(FLOCK[t], birds, 'flock', t);
     }
     this.M = new THREE.Matrix4(); this.Q = new THREE.Quaternion(); this.E = new THREE.Euler(); this.V = new THREE.Vector3(); this.S = new THREE.Vector3(); this.update(0, [], 0);
@@ -153,7 +154,7 @@ export class Props {
   // How high the ground is under something that was knocked away: the road if it is still over it, or else the land.
   floor(o) {
     const P = this.P; let q = 1e9, b = o.i; for (let k = -22; k <= 22; k++) { const j = (o.i + k + P.N) % P.N, v = (P.x[j] - o.x) ** 2 + (P.z[j] - o.z) ** 2; if (v < q) { q = v; b = j; } }
-    const u = (o.x - P.x[b]) * P.tx[b] + (o.z - P.z[b]) * P.tz[b], h = P.at(b * P.ds + u).y; return q < (P.wall[b] + 0.4) ** 2 && o.y > h - 1.5 ? h : 0;
+    const u = (o.x - P.x[b]) * P.tx[b] + (o.z - P.z[b]) * P.tz[b], h = P.at(b * P.ds + u).y; return q < (P.wall[b] + 0.4) ** 2 && o.y > h - 1.5 ? h : this.land(o.x, o.z);
   }
   // Returns the cars that knocked something this frame, so the game can make a sound for them.
   update(dt, cars, now) {
