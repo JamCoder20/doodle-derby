@@ -1,8 +1,8 @@
 // Sound effects are generated here. The songs are kept inside the game file, next to the script.
-const SONGS = [ // even: makes all equally loud. next: when the following song comes in, in seconds. fade: how long the two overlap.
+const SONGS = [ // even: how loud each one plays, so that they fit together. next: when the following song comes in, in seconds. fade: how long the two overlap.
   { even: 1, next: 128.9, fade: 4 }, // Extreme Racing, always first
   { even: 0.72, next: 103, fade: 6 }, // Game On, whose ending gets thinner and thinner
-  { even: 1.2, next: 193, fade: 4 }, // Iron Electric
+  { even: 2, next: 193, fade: 4 }, // Iron Electric, a bit louder than the others on purpose
 ];
 let ctx, bus, soft, master, music, quiet, noise, engines = [], playing = null, calm = false;
 const vol = { sounds: 7, music: 7 }, loud = { sounds: v => v * v * 0.014, music: v => v * v * 0.0048 };
