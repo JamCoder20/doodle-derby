@@ -34,4 +34,4 @@ This makes a new `source/doodle-derby.html`. Copy it over the one at the top lev
 
 - [three.js](https://github.com/mrdoob/three.js), MIT License
 - [Permanent Marker](https://fonts.google.com/specimen/Permanent+Marker) font by Font Diner, Apache License 2.0
-- Music: "Extreme Racing" and "Game On", public domain
+- Music: "Extreme Racing", "Game On" and "Iron Electric", public domain
