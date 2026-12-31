@@ -7,9 +7,10 @@ import { zoneGrid, themeAt, randomPaint, BRUSH, GW, GH, fillGaps } from './paint
 import { COLORS, INK, ROAD, DESK, PAPER, DOT, UP, makeCar, makePad, buildWorld } from './world.js';
 import { CARS } from './cars.js';
 import { Show, slot, lostSlot, picture } from './abilities.js';
-import { KINDS } from './items.js';
+import { lookThrough, putBack, forget as forgetView } from './portal.js';
+import { KINDS, across } from './items.js';
 import { poll, rumble, status } from './input.js';
-import * as snd from './audio.js';
+import * as audio from './audio.js';
 
 const $ = s => document.querySelector(s), ui = $('#ui'), canvas = $('#gl'), sheet = $('#pad'), X = sheet.getContext('2d');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), ease = t => t * t * (3 - 2 * t);
@@ -18,8 +19,8 @@ const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // ---- Button pictures --------------------------------------------------------
 const glyph = (on, big = '') => `<svg class="glyph ${big}" viewBox="0 0 100 100">${[['t', 50, 20], ['l', 20, 50], ['r', 80, 50], ['b', 50, 80]].map(([k, x, y]) => `<circle cx="${x}" cy="${y}" r="16" fill="${on === k ? '#ffc21a' : '#fff'}" stroke="${INK}" stroke-width="7"/>`).join('')}</svg>`;
 const STICK = `<svg class="glyph" viewBox="0 0 100 100"><path d="M4 50l18-16v32zM96 50 78 34v32z" fill="#fff" stroke="${INK}" stroke-width="6" stroke-linejoin="round"/><circle cx="50" cy="50" r="22" fill="#ffc21a" stroke="${INK}" stroke-width="7"/></svg>`;
-const KEYCAP = { keys1: { a: 'Enter', back: 'Backspace', go: '↑', steer: '← →', lb: '↓', rb: '↑', drift: 'Space', top: 'Space', paint: 'Space', prev: ',', next: '.', view: 'Esc', move: 'Arrow keys' }, keys2: { a: 'E', back: 'X', go: 'W', steer: 'A D', lb: 'S', rb: 'W', drift: 'Shift', top: 'Shift', paint: 'Shift', prev: 'Q', next: 'R', view: 'P', move: 'W A S D' } };
-const btn = (dev, on) => KEYCAP[dev] ? `<kbd>${KEYCAP[dev][on]}</kbd>` : ({ lb: 'L', rb: 'R', prev: 'L', next: 'R' })[on] ? `<kbd class="bump">${{ lb: 'LB', rb: 'RB', prev: 'LB', next: 'RB' }[on]}</kbd>` : on === 'go' || on === 'paint' ? '<kbd class="trig">RT</kbd>' : on === 'view' ? '<kbd class="view1">−</kbd>' : on === 'steer' || on === 'move' ? STICK : glyph(on === 'back' ? 'r' : on === 'drift' ? 'l' : on === 'top' ? 't' : 'b');
+const KEYCAP = { keys1: { a: 'Enter', back: 'Backspace', go: '↑', steer: '← →', lb: '↓', rb: '↑', drift: 'Space', top: 'Space', pen: '/', paint: 'Space', prev: ',', next: '.', view: 'Esc', move: 'Arrow keys' }, keys2: { a: 'E', back: 'X', go: 'W', steer: 'A D', lb: 'S', rb: 'W', drift: 'Shift', top: 'Shift', pen: 'Z', paint: 'Shift', prev: 'Q', next: 'R', view: 'P', move: 'W A S D' } };
+const btn = (dev, on) => KEYCAP[dev] ? `<kbd>${KEYCAP[dev][on]}</kbd>` : ({ lb: 'L', rb: 'R', prev: 'L', next: 'R' })[on] ? `<kbd class="bump">${{ lb: 'LB', rb: 'RB', prev: 'LB', next: 'RB' }[on]}</kbd>` : on === 'go' || on === 'paint' ? '<kbd class="trig">RT</kbd>' : on === 'view' ? '<kbd class="view1">−</kbd>' : on === 'steer' || on === 'move' ? STICK : glyph(on === 'back' ? 'r' : on === 'drift' || on === 'pen' ? 'l' : on === 'top' ? 't' : 'b');
 const ord = n => ['1st', '2nd', '3rd'][n - 1] || n + 'th', ordHtml = n => `${n}<small>${ord(n).slice(-2)}</small>`;
 
 // ---- Renderer ---------------------------------------------------------------
@@ -27,14 +28,15 @@ let R;
 try { R = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
 catch { ui.innerHTML = '<div class="oops">This game needs 3D graphics (WebGL), and this screen does not have them turned on.</div>'; throw new Error('WebGL is not available'); }
 R.autoClear = false; R.setScissorTest(true);
-let quality = 1, slow = 0, SW = 1, SH = 1, scale = 1, dpr = 1;
+let twice = false, quality = 1, slow = 0, pace = 0, first = 0, late = 0.024, judge = false, SW = 1, SH = 1, scale = 1, dpr = 1;
 function resize() {
   SW = innerWidth; SH = innerHeight; dpr = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(3.7e6 / (SW * SH)));
   R.setPixelRatio(dpr * quality); R.setSize(SW, SH, false); // never more than about a 1440p picture, even on a 4K TV
   scale = Math.min(SW / (PAGE.x * 2 + 14), SH / (PAGE.z * 2 + 10)); sheet.width = SW * dpr; sheet.height = SH * dpr;
 }
 addEventListener('resize', resize); resize();
-function draw(scene, cam, x, y, w, h, bg = '#000') { R.setViewport(x, SH - y - h, w, h); R.setScissor(x, SH - y - h, w, h); R.setClearColor(bg); R.clear(); cam.aspect = w / h; cam.updateProjectionMatrix(); R.render(scene, cam); }
+function view(scene, cam, x, y, w, h, bg = '#000', part) { R.setViewport(x, SH - y - h, w, h); R.setScissor(...(part || [x, SH - y - h, w, h])); R.setClearColor(bg); R.clear(); R.render(scene, cam); }
+function draw(scene, cam, x, y, w, h, bg) { cam.aspect = w / h; cam.updateProjectionMatrix(); view(scene, cam, x, y, w, h, bg); }
 const stage = new THREE.Scene(), stageCam = new THREE.PerspectiveCamera(30, 1, 0.1, 60);
 stage.add(new THREE.HemisphereLight('#fff', '#ffe3c2', 2.4)); { const l = new THREE.DirectionalLight('#fff', 2); l.position.set(3, 6, 5); stage.add(l); }
 
@@ -43,6 +45,8 @@ let abilities = setting('abilities', 'on') !== 'off', cpus = setting('cars', 'on
 const setMode = m => { mode = m; since = now; sheet.hidden = m !== 'draw'; lastHtml = ''; };
 const html = h => { if (h !== lastHtml) ui.innerHTML = lastHtml = h; };
 const cam = new THREE.PerspectiveCamera(50, 1, 0.5, 2600);
+// Beeps are a bit quieter in the menus, but not on the player page or in a race.
+const snd = { ...audio, play: n => audio.play(n, ['tick', 'ok', 'back'].includes(n) && mode !== 'join' && (mode !== 'race' || !!paused)) };
 const someoneHere = () => players.some(p => devs.has(p.dev));
 
 // ---- Join screen ------------------------------------------------------------
@@ -63,10 +67,9 @@ function joinStep() {
     else if (p === players[0] && players.every(q => q.ready)) { snd.play('ok'); artist = 0; return toMenu(); } // player 1 has the Go button, once everyone is ready
   }
   if (players.some(p => !devs.has(p.dev))) players = players.filter(p => devs.has(p.dev));
-  const spare = ['keys1', 'keys2'].filter(k => !players.some(p => p.dev === k));
   const cards = [0, 1, 2, 3].map(i => {
-    const p = players[i], k = spare[i - players.length];
-    if (!p) return `<div class="card empty">${glyph('b', 'big')}<div>Press the<br>bottom button<br>to join</div>${k ? `<div class="or">or key ${btn(k, 'a')}</div>` : ''}</div>`;
+    const p = players[i];
+    if (!p) return `<div class="card empty">${glyph('b', 'big')}<div>Press the<br>bottom button<br>to join</div></div>`;
     return `<div class="card" style="--c:${COLORS[p.color].c}"><div class="stage"><canvas></canvas></div><div class="badge">P${i + 1}</div>${p.learn ? STAR : ''}${p.ready ? '<div class="info ok"><div class="ready">Ready!</div></div>' : `<div class="info pick"><div class="name"><i></i>${CARS[p.car][1]}<i class="r"></i></div><div class="or">${btn(p.dev, 'lb')}<b class="dot"></b>${btn(p.dev, 'rb')} Color</div><div class="or">${btn(p.dev, 'a')} Ready?</div></div>`}</div>`;
   }).join('');
   const pads = [...devs.values()].some(d => d.pad), hint = status.blocked ? 'Controllers are blocked for this page' : pads ? 'Controller found! Press its bottom button' : 'No controller found yet. Press any button on it';
@@ -151,11 +154,12 @@ function savedStep() {
 }
 
 // ---- Grand Prix -------------------------------------------------------------
+const OLD = 0.7; // how many of the races that nobody draws for use a saved track. The others are surprise tracks
 const RACES = 4, POINTS = [8, 6, 4, 3, 2, 1], GRID = 6; // cars in a race
 const ride = () => Math.random() * CARS.length | 0; // computer cars turn up in any car
 // First a little page with the rules. Player 1 picks, like in the main menu.
-const rules = { saved: setting('gp-tracks', 'draw') === 'saved', cars: setting('gp-cars', 'on') !== 'off', mode: setting('gp-abilities', 'all'), kinds: setting('gp-kinds', KINDS.join()).split(',').filter(k => KINDS.includes(k)), at: 0 };
-const MODES = ['all', 'custom', 'none'], CALLED = { splat: 'Splat', boost: 'Boost', shield: 'Shield', smoke: 'Smoke cloud', gun: 'Blaster', homing: 'Homing missile', first: 'First place missile', super: 'Super speed', grow: 'Grow', shortcut: 'Shortcut' };
+const rules = { saved: setting('gp-tracks', 'draw') === 'saved', cars: setting('gp-cars', 'on') !== 'off', mode: setting('gp-abilities', 'all'), kinds: setting('gp-kinds', KINDS.join()).replace('shortcut', 'portal').split(',').filter(k => KINDS.includes(k)), at: 0 };
+const MODES = ['all', 'custom', 'none'], CALLED = { splat: 'Splat', boost: 'Boost', double: 'Double boost', shield: 'Shield', smoke: 'Smoke cloud', gun: 'Blaster', homing: 'Homing missile', first: 'First place missile', super: 'Super speed', grow: 'Grow', portal: 'Portal' };
 if (!MODES.includes(rules.mode)) rules.mode = 'all';
 const custom = () => abilities && rules.mode === 'custom';
 function toRules() { endRace(); D = null; gp = null; sel = custom() ? 4 : 3; setMode('rules'); }
@@ -163,7 +167,7 @@ function rulesStep() {
   if (!someoneHere()) return toJoin();
   const n = saved().length, room = GRID - players.length, on = cpus && rules.cars, m = abilities ? rules.mode : 'off', c = COLORS[lead().color].c, dev = lead().dev;
   const rows = ['tracks', 'cars', 'abilities', ...(custom() ? ['kinds'] : []), 'start'], row = rows[sel];
-  const tracks = !rules.saved ? ['draw new ones', players.length < RACES ? 'Everyone draws one, then surprise tracks' : 'Everyone draws one'] : ['random saved ones', n >= RACES ? `Picked from your ${n} saved tracks` : n ? `You have ${n} saved, so you draw ${RACES - n}` : `None saved yet, so you draw all ${RACES}`];
+  const tracks = !rules.saved ? ['draw new ones', players.length < RACES ? `Everyone draws one, then ${n ? 'mostly saved' : 'surprise'} tracks` : 'Everyone draws one'] : ['random saved ones', n >= RACES ? `Picked from your ${n} saved tracks` : n ? `You have ${n} saved, so you draw ${RACES - n}` : `None saved yet, so you draw all ${RACES}`];
   const cars = [on ? 'on' : 'off', !cpus ? 'Turned off in Settings' : on ? `${room} of them join the race` : 'Only players race'];
   const boxes = { all: 'Every ability can turn up', custom: row === 'kinds' ? `${CALLED[KINDS[rules.at]]}: ${rules.kinds.includes(KINDS[rules.at]) ? 'on' : 'off'}` : rules.kinds.length ? `${rules.kinds.length} of ${KINDS.length} picked` : 'None picked, so no mystery boxes', none: 'Just racing, no mystery boxes', off: 'Turned off in Settings' }[m];
   const icons = `<div class="kinds">${KINDS.map((k, i) => `<i class="${rules.kinds.includes(k) ? '' : 'no'} ${row === 'kinds' && i === rules.at ? 'at' : ''}">${picture(k, c)}</i>`).join('')}</div>`;
@@ -186,22 +190,23 @@ function rulesStep() {
 function startGP() {
   const rest = COLORS.map((_, i) => i).filter(i => !players.some(p => p.color === i)).sort(() => Math.random() - 0.5).slice(0, cpus && rules.cars ? GRID - players.length : 0);
   gp = { round: 0, cpus: rest, rides: rest.map(ride), score: {}, drawn: [], kept: [], names: [], draw: players.length, kinds: rules.mode === 'all' || (rules.mode === 'custom' && rules.kinds.length > 0 && rules.kinds) }; [...rest, ...players.map(p => p.color)].forEach(c => { gp.score[c] = 0; });
+  const pile = saved().map(t => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map(q => q[1]), old = () => { while (pile.length) { const t = pile.pop(), b = revive(t); if (b) { gp.names.push(t.name); return b; } } return null; };
   if (rules.saved) {
-    for (const [, t] of saved().map(t => [Math.random(), t]).sort((a, b) => a[0] - b[0])) { if (gp.kept.length === RACES) break; const b = revive(t); if (b) { gp.kept.push(b); gp.names.push(t.name); } }
+    while (gp.kept.length < RACES) { const t = old(); if (!t) break; gp.kept.push(t); }
     gp.draw = RACES - gp.kept.length;
-  }
+  } else for (let i = players.length; i < RACES; i++) gp.kept.push((Math.random() < OLD && old()) || null); // null: a surprise track
   nextDrawing();
 }
 // All the drawing happens before the first race. When saved tracks need company, the players take turns until there are four.
 function nextDrawing() { if (gp.drawn.length >= gp.draw) return nextRound(); artist = gp.drawn.length % players.length; toDraw(); }
-// First the new drawings, then the saved tracks, then surprise tracks for the races that are left.
+// First the new drawings, then the saved and surprise tracks.
 const upNext = () => [...gp.drawn, ...gp.kept][gp.round];
 function nextRound() { const t = upNext(); if (!t) return toDraw(true); track = t; startRace(true); }
 
 // ---- Drawing ----------------------------------------------------------------
 function toDraw(auto) {
   newPage(); setMode('draw'); if (!auto) return;
-  const { pts, track: t } = randomDrawing(); D.auto = pts; D.built = t; D.color = pickOne([0, 1, 2, 3, 4, 5, 6, 7]); D.phase = 'auto'; D.t = now; D.shown = 0; [D.x, D.z] = pts[0];
+  const { pts, track: t } = randomDrawing(); D.auto = pts; D.built = t; D.color = pickOne([0, 1, 2, 3, 4, 5, 6, 7]); D.phase = 'auto'; D.t = now; [D.x, D.z] = pts[0];
 }
 function newPage() { endRace(); D = { color: players[artist].color, theme: 1, paint: [], line: null, pts: [], ink: 0, x: -60, z: 70, vx: 0, vz: 0, phase: 'pen', note: '', noteT: 0, penT: 0, ask: 0 }; }
 const tell = (text, ms = 2600) => { D.note = text; D.noteT = now + ms; };
@@ -226,15 +231,15 @@ function drawStep(dt) {
   if (d.b && P.length) { // hold to rub out
     let n = 240 * dt; while (n > 0 && P.length) { const q = P.pop(), o = P[P.length - 1]; D.x = q[0]; D.z = q[1]; if (o) n -= Math.hypot(q[0] - o[0], q[1] - o[1]); }
     D.ink = lengthOf(P); D.vx = D.vz = 0; if (now > D.penT) { snd.play('pen'); D.penT = now + 90; }
-    if (!P.length) D.hold = true; return drawHud();
+    return drawHud();
   }
-  if (!d.b) D.hold = false;
   glide(d, dt, 92, PEN);
   if (!P.length) { if (d.hit.a) { P.push([D.x, D.z]); snd.play('ok'); D.note = ''; } return drawHud(); }
   const e = P[P.length - 1], step = Math.hypot(D.x - e[0], D.z - e[1]);
-  if (step > 3) { P.push([D.x, D.z]); D.ink += step; if (now > D.penT) { snd.play('pen'); D.penT = now + 90; } }
+  if (step > 3 && !(D.again && D.ink > MAX_INK)) { P.push([D.x, D.z]); D.ink += step; if (now > D.penT) { snd.play('pen'); D.penT = now + 90; } }
   const home = Math.hypot(D.x - P[0][0], D.z - P[0][1]);
-  if ((D.ink > MIN_LEN && home < 15) || D.ink > MAX_INK || (d.hit.a && D.ink > MIN_LEN * 0.5)) { D.phase = 'build'; D.t = now; D.full = tidy([...P, ...closeLine(P)]); snd.play('ok'); }
+  if (D.again && home > 25 && D.ink < MAX_INK) D.again = false; // after painting, a finished line waits until it is changed or A is pressed
+  if ((!D.again && ((D.ink > MIN_LEN && home < 15) || D.ink > MAX_INK)) || (d.hit.a && D.ink > MIN_LEN * 0.5)) { D.phase = 'build'; D.t = now; D.full = tidy([...P, ...closeLine(P)]); snd.play('ok'); }
   else if (d.hit.a) { tell('Keep going! Make it bigger first'); snd.play('back'); }
   drawHud();
 }
@@ -244,7 +249,7 @@ function glide(d, dt, speed, edge) { // the pen glides a little, so even arrow k
 }
 // ---- Painting themes with the thick marker ----------------------------------
 function startPaint() {
-  D.grid = zoneGrid([]); D.paint = []; D.line = null; D.vx = D.vz = 0; D.t = now; D.phase = D.auto ? 'autopaint' : 'paint'; if (D.auto) D.plan = randomPaint(track.path); D.x = clamp(D.x, -PEN.x, PEN.x);
+  D.paint = D.paint.filter(s => s?.[1].length); D.grid = zoneGrid(D.paint); D.line = null; D.vx = D.vz = 0; D.t = now; D.phase = D.auto ? 'autopaint' : 'paint'; if (D.auto) D.plan = randomPaint(track.path); D.x = clamp(D.x, -PEN.x, PEN.x);
 }
 function dab(t, q, x, z) { const n = q.length; zoneGrid([[t, n ? [q[n - 2], q[n - 1], x, z] : [x, z]]], D.grid); q.push(x, z); }
 const r1 = v => Math.round(v * 10) / 10;
@@ -254,6 +259,7 @@ function paintStep(d, dt) {
     return drawHud();
   }
   if (d.hit.a) { D.ask = now; D.line = null; D.vx = D.vz = 0; snd.play('ok'); return drawHud(); }
+  if (d.hit.pen) { D.phase = 'pen'; D.again = true; D.line = null; D.vx = D.vz = 0; D.note = ''; [D.x, D.z] = D.pts[D.pts.length - 1]; snd.play('back'); return drawHud(); } // back to the drawing. The paint stays
   if (d.hit.next || d.hit.prev) { D.theme = (D.theme + (d.hit.next ? 0 : 3)) % 5 + 1; D.line = null; snd.play('tick'); }
   if (d.hit.b) { if (D.paint.pop()) { D.grid = zoneGrid(D.paint); snd.play('pen'); } D.line = null; } // take back the last stroke
   glide(d, dt, 125, PAGE);
@@ -276,14 +282,14 @@ function finishDrawing(built) {
   // The wobbly line slides into the finished road, starting from the closest matching point.
   let o = 0, best = 1e9; for (let i = 0; i < P.N; i++) { const q = Math.hypot(P.x[i] / SCALE - a[0][0], P.z[i] / SCALE - a[0][1]) + 0.05 * Math.min(i, P.N - i); if (q < best) { best = q; o = i; } }
   D.from = a; D.to = a.map((_, i) => { const q = P.at(o * P.ds + i / a.length * P.len); return [q.x / SCALE, q.z / SCALE, q.y]; });
-  D.phase = 'morph'; D.t = now; t.name = trackName(); t.color = D.color; t.pts = D.full; snd.play('go');
+  D.phase = 'morph'; D.t = now; t.name = D.name ||= trackName(); t.color = D.color; t.pts = D.full; snd.play('go');
 }
 const pickOne = a => a[Math.random() * a.length | 0];
 const trackName = () => { const n = pickOne(CITIES.filter(c => !gp?.names.includes(c))); gp?.names.push(n); return n; }; // never the same city twice in one Grand Prix
 function drawHud() {
   const p = players[artist], dev = p.dev, auto = D.phase === 'auto' || D.built, part = !gp ? '' : auto ? `Race ${gp.round + 1} of ${RACES}: ` : gp.draw > 1 ? `Track ${gp.drawn.length + 1} of ${gp.draw}: ` : '', c = COLORS[D.color].c, on = D.pts.length, more = gp && gp.drawn.length + 1 < gp.draw, note = now < D.noteT && D.note;
   const painting = D.phase === 'paint', tip = auto ? 'This track is a surprise. Get ready!' : !devs.has(dev) ? `Turn the controller back on, or press ${glyph('b')} on another one`
-    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'a')} ${more ? 'Done' : 'Race!'} <s></s> ${btn(dev, 'view')} Exit` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing <s></s> ${btn(dev, 'view')} Exit` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
+    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'pen')} Back to drawing <s></s> ${btn(dev, 'a')} ${more ? 'Done' : 'Race!'}` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
   const box = THEMES.map((k, i) => i ? `<div class="${i === D.theme ? 'on' : ''}" style="--k:${k.ground}"><i></i>${k.name}</div>` : '').join('');
   html(auto ? `<div class="top mid">${part}Surprise track!</div><div class="tip">${tip}</div>` : `<div class="top"><div class="badge" style="--c:${c}">P${artist + 1}</div>${painting ? 'Paint your world!' : `${part}Draw your track!`}</div>${painting ? `<div class="box">${box}</div>` : `<div class="ink"><b style="background:${c}"></b></div>`}<div class="tip ${note ? 'loud' : ''}">${tip}</div>${D.ask ? `<div class="screen dim"><div class="panel"><h1>${more ? 'Done with your track?' : 'Start the race?'}</h1><p>${btn(dev, 'a')} Yes <s></s> ${btn(dev, 'back')} Keep painting</p></div></div>` : ''}`);
   const b = $('.ink b'); if (b) b.style.width = `${100 * clamp(1 - D.ink / MAX_INK, 0, 1)}%`;
@@ -330,7 +336,7 @@ function pen(tint, size) {
 const LAYOUT = { 1: [[0, 0, 1, 1]], 2: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]], 3: [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5]], 4: [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]] };
 const SKID = new THREE.PlaneGeometry(0.42, 1).rotateX(-Math.PI / 2), SKIDM = new THREE.MeshBasicMaterial({ color: '#1d2138', transparent: true, opacity: 0.55, depthWrite: false }), SPARK = k => k.charge >= GREEN ? '#2fe06f' : k.charge >= YELLOW ? '#ffd21a' : THEMES[world.look[k.i]].dust;
 const TOPCAM = new THREE.PerspectiveCamera();
-function endRace() { if (G) { world.scene.remove(G.group); G.show?.dispose(); G.group.traverse(o => o.geometry?.dispose()); G.fx.dispose(); G.skid.dispose(); } G = null; race = null; paused = null; lastHtml = ''; ui.innerHTML = ''; }
+function endRace() { if (G) { world.scene.remove(G.group); G.show?.dispose(); G.group.traverse(o => o.geometry?.dispose()); G.fx.dispose(); G.skid.dispose(); forgetView(); } G = null; race = null; paused = null; lastHtml = ''; ui.innerHTML = ''; }
 function startRace(fresh) {
   endRace();
   if (fresh) { world?.dispose(); world = buildWorld(track); }
@@ -343,7 +349,7 @@ function startRace(fresh) {
   const skid = new THREE.InstancedMesh(SKID, SKIDM, 500); skid.frustumCulled = false; skid.count = 0; skid.renderOrder = 3; group.add(skid);
   const humans = race.karts.filter(k => k.human);
   G = { group, cars, pads, fx, skid, skidN: 0, bits: [], humans, count: 3.9, intro: fresh ? 2.9 : 0, cams: humans.map(k => { const c = new THREE.PerspectiveCamera(60, 1, 0.3, 2600); c.userData = { a: k.a, y: k.y + 5, fov: 0 }; return c; }) };
-  if (race.items) G.show = new Show(group, world, race, cars, bit, k => THEMES[world.look[k.i]].dust);
+  if (race.items) G.show = new Show(group, race, cars, bit, k => THEMES[world.look[k.i]].dust);
   setMode('race'); G.cams.forEach((c, i) => { for (let n = 0; n < 60; n++) aim(c, humans[i], 0.05); }); syncCars(0);
   if (fresh) { snd.play('turbo'); ui.innerHTML = `<div class="title"><h1>${plain(track.name)}</h1><p>${track.laps} ${track.laps > 1 ? 'laps' : 'lap'}${track.bridges ? `, ${track.bridges} ${track.bridges > 1 ? 'bridges' : 'bridge'}` : ''}</p></div><div id="over"></div>`; } else raceHud();
 }
@@ -361,12 +367,12 @@ const bit = (x, y, z, c, s = 0.3, life = 0.6, vy = 3, spread = 4) => { if (G.bit
 const RAIN = COLORS.map(c => c.c);
 function say(i, text, ms = 1300) { const h = G.huds?.[i]; if (!h) return; h.msg.innerHTML = text; h.msg.classList.remove('pop'); void h.msg.offsetWidth; h.msg.classList.add('pop'); h.until = ms ? now + ms : Infinity; }
 const devOf = k => devs.get(players[k.player]?.dev);
-const SOUND = { shield: 'shield', splat: 'mud', homing: 'fire', first: 'fire', gun: 'tick', smoke: 'smoke', grow: 'grow', shortcut: 'go' };
+const SOUND = { shield: 'shield', splat: 'mud', homing: 'fire', first: 'fire', gun: 'tick', smoke: 'smoke', grow: 'grow', portal: 'portal' };
 function handleEvents() {
   for (const e of race.events) {
     const k = e.k, me = k?.human && !(k.done && e.type !== 'finish') ? k : null, i = me ? G.humans.indexOf(me) : -1;
     if (e.type === 'pad' && me) { snd.play('turbo'); rumble(devOf(me), 0.4, 180); }
-    if (e.type === 'spark' && me) snd.play(k.charge >= GREEN ? 'green' : 'yellow');
+    if (e.type === 'spark' && me && k.charge >= GREEN) snd.play('green'); // the small boost has only its sparks
     if (e.type === 'boost' && me) { snd.play('turbo'); rumble(devOf(me), e.big ? 0.6 : 0.35, 180); }
     if (e.type === 'draft' && me) { snd.play('turbo'); rumble(devOf(me), 0.5, 180); }
     if (e.type === 'bump' && me && now > (G.bumpT || 0)) { G.bumpT = now + 300; snd.play('bump'); rumble(devOf(me), 0.2, 80); }
@@ -377,6 +383,9 @@ function handleEvents() {
     if (e.type === 'pop') { G.show.pop(e.box); if (me) snd.play('pop'); }
     if (e.type === 'item' && me) snd.play('ok');
     if (e.type === 'use') { if (me) { snd.play(SOUND[e.what] || 'turbo'); rumble(devOf(me), 0.4, 150); } if (e.what === 'grow') for (let n = 0; n < 24; n++) bit(k.x, k.y + 1, k.z, n % 2 ? '#ffc21a' : COLORS[k.color].c, 0.35, 0.7, 6, 14); }
+    if (e.type === 'hop') { for (const r of G.show.rings) if (r.p === e.portal) r.burst(e.B, k.y); if (me) { Object.assign(G.cams[i].userData, { trail: [e.A, e.B], way: 0 }); snd.play(e.back ? 'hopback' : 'hop'); rumble(devOf(me), e.back ? 0.7 : 0.45, 250); } }
+    if (e.type === 'jam' && me) { snd.play('knock'); rumble(devOf(me), 0.35, 200); }
+    if (e.type === 'jammed' && me) snd.play('back');
     if (e.type === 'lost' && me) { G.huds[i].lost = { what: e.what, t: now }; snd.play('back'); }
     if (e.type === 'flat') { for (let n = 0; n < 20; n++) bit(k.x, k.y + 0.5, k.z, n % 3 ? '#fff' : COLORS[k.color].c, 0.36, 0.6, 5, 15); for (const q of [k, e.by]) if (q.human && !q.done) { q.shake = now; snd.play('squash'); rumble(devOf(q), q === k ? 0.9 : 0.5, 300); } }
     if (e.type === 'soon' && me) snd.play('tick');
@@ -429,7 +438,7 @@ function raceStep(dt) {
   G.humans.forEach((k, i) => {
     const d = devOf(k); k.idle = race.go && !k.done && d && !d.gas && Math.abs(k.v) < 2 ? (k.idle || 0) + dt : 0; // remind anyone sitting still which button makes them go
     if (k.idle > 2) { k.idle = -2; say(i, `Hold ${btn(players[k.player].dev, 'go')}`, 1800); }
-    aim(G.cams[i], k, dt, !!d?.look && !k.done);
+    chase(G.cams[i], k, dt, !!d?.look && !k.done);
   });
   if (now > (G.skidT || 0) && G.humans.some(k => k.drift && !k.done)) { G.skidT = now + 95; snd.play('skid'); }
   for (const k of world.props.update(dt, race.karts, now)) if (k.human && !k.done && now > (G.knockT || 0)) { G.knockT = now + 120; snd.play('knock'); }
@@ -476,18 +485,27 @@ function checker(c, x, y, a, wide, long, n) {
 function drawMap() {
   const { c, f, line } = G.map; c.clearRect(0, 0, 480, 280); c.lineJoin = 'round'; c.strokeStyle = '#fff'; c.lineWidth = 32; c.stroke(line); G.map.spots.forEach((q, i) => { c.strokeStyle = THEMES[i + 1].ground; c.stroke(q); }); c.strokeStyle = ROAD; c.lineWidth = 20; c.stroke(line);
   const q = track.path.at(track.path.ds * 2), [x, y] = f(q.x, q.z); checker(c, x, y, Math.atan2(q.tz, q.tx), 20, 10, 4); // the finish line, just as wide as the road
-  for (const u of race.items?.cuts || []) { c.strokeStyle = COLORS[u.k.color].c; c.lineWidth = 9; c.setLineDash([14, 9]); c.beginPath(); for (const p of u.pts) c.lineTo(...f(p.x, p.z)); c.stroke(); c.setLineDash([]); }
+  for (const p of race.items?.portals || []) for (const e of p.ends) { const [x, y] = f(e.x, e.z); c.beginPath(); c.arc(x, y, 15, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 8; c.strokeStyle = COLORS[p.k.color].c; c.stroke(); }
   for (const k of [...race.karts].sort((a, b) => a.human - b.human || b.id - a.id)) { const [x, y] = f(k.x, k.z); c.beginPath(); c.arc(x, y, k.human ? 18 : 11, 0, 7); c.fillStyle = COLORS[k.color].c; c.fill(); c.lineWidth = 5; c.strokeStyle = '#fff'; c.stroke(); if (k.human) { c.fillStyle = '#fff'; c.font = '24px Marker'; c.textAlign = 'center'; c.fillText(k.player + 1, x - 1, y + 9); } }
 }
-function aim(c, k, dt, rear) {
+// The camera is a little behind its car, so it goes through a portal a moment later. Until then it stays where it was, and sees the car through the ring.
+function chase(c, k, dt, rear) {
+  const u = c.userData, P = track.path; if (!u.trail) return aim(c, k, dt, rear);
+  const [A, B] = u.trail, r = A.a - B.a, near = (k.x - B.x) * B.tx + (k.z - B.z) * B.tz, far = k.prog - near, on = q => (q.x - A.x) * A.tx + (q.z - A.z) * A.tz; const over = () => { u.trail = u.way = u.mood = null; u.a -= r; u.y += B.y - A.y; };
+  if (rear || Math.abs(near) > 24) { over(); return aim(c, k, dt, rear); }
+  const way = u.way ||= Math.sign(on(c.position)) || -1, high = v => { const q = near + v; return q * way > 0 ? P.at(A.s + q).y : P.at(far + q).y + A.y - B.y; };
+  aim(c, across(k, B, A, { ...k, a: k.a + r, m: k.m + r }), dt, false, high); if (on(c.position) * way > 0.05) return;
+  over(); aim(c, k, 0, false);
+}
+function aim(c, k, dt, rear, high = v => race.place(k, v).y) {
   const u = c.userData, q = 1 - Math.exp(-6 * dt); u.a += wrap(k.m + wrap(k.a - k.m) * 0.4 - u.a) * q; // look mostly where the car is going, so a drift shows its side
   if (k.done && !calm && !world.tunnel[k.i]) u.a += dt * 0.9;
-  const a = u.a, big = ease(k.grown || 0), back = 8.8 + 5.5 * big, behind = k.done ? k.y : race.place(k, -back).y, y = Math.max(k.y * 0.6 + behind * 0.4, behind);
+  const a = u.a, big = ease(k.grown || 0), back = 8.8 + 5.5 * big, behind = k.done ? k.y : high(-back), y = Math.max(k.y * 0.6 + behind * 0.4, behind);
   u.y += (y + 4.3 + 3.4 * big - u.y) * (1 - Math.exp(-9 * dt)); u.fov += ((calm ? 0 : k.auto > 0 ? 24 : k.boost > 0 ? 9 : 0) - u.fov) * q;
   if (rear) { // looking back: the camera hops in front of the car and turns around
-    const f = race.place(k, back).y, r = race.place(k, -8).y; c.position.set(k.x + Math.sin(a) * back, Math.max(k.y * 0.6 + f * 0.4, f) + 4.3 + 3.4 * big, k.z + Math.cos(a) * back); return c.lookAt(k.x - Math.sin(a) * 6, r * 0.6 + k.y * 0.4 + 1.6, k.z - Math.cos(a) * 6);
+    const f = high(back), r = high(-8); c.position.set(k.x + Math.sin(a) * back, Math.max(k.y * 0.6 + f * 0.4, f) + 4.3 + 3.4 * big, k.z + Math.cos(a) * back); return c.lookAt(k.x - Math.sin(a) * 6, r * 0.6 + k.y * 0.4 + 1.6, k.z - Math.cos(a) * 6);
   }
-  c.position.set(k.x - Math.sin(a) * back, u.y, k.z - Math.cos(a) * back); const ah = k.done ? k.y : race.place(k, 6).y; c.lookAt(k.x + Math.sin(a) * 6, ah * 0.6 + k.y * 0.4 + 1.6, k.z + Math.cos(a) * 6);
+  c.position.set(k.x - Math.sin(a) * back, u.y, k.z - Math.cos(a) * back); const ah = k.done ? k.y : high(6); c.lookAt(k.x + Math.sin(a) * 6, ah * 0.6 + k.y * 0.4 + 1.6, k.z + Math.cos(a) * 6);
   const s = (now - (k.shake || -1e4)) / 350; if (s < 1 && !calm) c.position.y += 0.3 * Math.sin(s * 21) * (1 - s);
 }
 // Mud, cacti and splats are invisible to players in learning mode, and they see bigger speed arrows.
@@ -504,9 +522,11 @@ function drawRace() {
   }
   const L = LAYOUT[G.humans.length];
   G.humans.forEach((k, i) => {
-    const c = G.cams[i], [x, y, w, h] = L[i]; race.karts.forEach((o, j) => { G.cars[j].visible = o === k || G.cars[j].position.distanceTo(c.position) > (o.big ? 4.2 : 5.2); }); // a car right at the camera would block the view
-    c.userData.smoke = k.fog || 0; (c.userData.mood ||= {}).smoke = c.userData.smoke; world.mood(c.userData.mood, world.look[k.i], 0.045); traps(!k.learn);
-    c.fov = (L.length === 2 ? 44 : 60) + c.userData.fov; draw(world.scene, c, x * SW, y * SH, w * SW, h * SH);
+    const c = G.cams[i], [x, y, w, h] = L[i].map((v, n) => v * (n % 2 ? SH : SW)), smoke = k.fog || 0, look = s => world.look[((Math.round(s / track.path.ds) % track.path.N) + track.path.N) % track.path.N]; traps(!k.learn);
+    c.fov = (L.length === 2 ? 44 : 60) + c.userData.fov; c.aspect = w / h; c.updateProjectionMatrix(); c.updateMatrixWorld();
+    const clear = v => race.karts.forEach((o, j) => { G.cars[j].visible = (v === c && o === k) || G.cars[j].position.distanceTo(v.position) > (o.big ? 4.2 : 5.2); }); // a car right at the camera would block the view
+    if (G.show?.rings.size && lookThrough(R, [...G.show.rings], c, [x, SH - y - h, w, h], quality < 0.7 ? 0 : L.length > 2 ? 75 : 130, G.cars, k.learn, (v, e, n, part) => { clear(v); world.mood({ smoke }, look(e.s + 14 * n), 1); view(world.scene, v, x, y, w, h, '#000', part); })) twice = true; // a slow computer only gets the swirl
+    clear(c); (c.userData.mood ||= {}).smoke = smoke; world.mood(c.userData.mood, c.userData.trail ? look(c.userData.trail[0].s) : world.look[k.i], 0.045); view(world.scene, c, x, y, w, h); putBack();
   });
 }
 
@@ -550,8 +570,11 @@ function frame(t, render = true) {
   snd.hush(mode === 'race' && !race.go); snd.hum(mode === 'race' && !paused && !G.intro ? G.humans.map(k => k.done ? null : clamp(Math.abs(k.v) / TOP, 0, 1.4)) : []);
   if (!render) return;
   if (mode === 'join') drawJoin(t / 1000); else if (mode === 'menu' || mode === 'saved' || mode === 'settings' || mode === 'rules') flyover(t / 1000); else if (mode === 'draw') drawSheet(); else drawRace();
-  slow = mode !== 'draw' && raw > 0.024 && raw < 0.3 ? slow + 1 : Math.max(0, slow - 1); // if the computer can't keep up, draw a slightly softer picture
-  if (slow > 90 && quality > 0.5) { quality *= 0.82; slow = 0; resize(); }
+  if (twice) { twice = false; return; } // looking through a portal takes longer for a moment, which says nothing about the computer
+  if (mode === 'draw' || raw >= 0.3) return; // if the computer can't keep up, draw a slightly softer picture
+  pace += (raw - pace) * 0.04; slow = raw > late ? slow + 1 : Math.max(0, slow - 1); if (slow <= 90) return; slow = 0;
+  if (quality > 0.5) { if (quality === 1) first = pace; quality *= 0.82; judge = quality <= 0.5; resize(); }
+  else if (judge) { judge = false; if (pace > first * 0.92) { quality = 1; late = pace * 1.25; resize(); } } // softer did not help, so the screen itself is this slow (many 4K TVs show 30 pictures a second): back to sharp
 }
 window.derby = { frame, ray(a, d, far, list) { const r = new THREE.Raycaster(a, d, 1, far); return r.intersectObjects(list, false).length; }, get s() { return { mode, world, devs, info: R.info.render, gp, saved: saved(), players, race, paused, artist, D, G, track, sel, quality, mem: R.info.memory }; } };
 document.fonts?.load('20px Marker').catch(() => {});

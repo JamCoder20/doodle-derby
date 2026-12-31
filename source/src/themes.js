@@ -138,11 +138,13 @@ const FLOCK = [null, bird('#8b93a6', '#b9c0cf', '#ffab2e'), bird('#ff3f4f', '#2b
 export class Props {
   constructor(P, look, zone, rnd, gapOk, land) {
     this.land = land; this.group = new THREE.Group(); this.P = P; this.kinds = []; this.hits = 0;
+    // Birds fly off toward the most open spot, and only as far as there is room, so that they never cross a road or a hill.
+    const escape = (x, z) => { const y = land(x, z), turn = rnd() * 6.28; let best = [0, 0]; for (let n = 0; n < 16; n++) { const a = turn + n * Math.PI / 8; let u = 0; while (u < 36 && gapOk(x + Math.sin(a) * (u + 2), z + Math.cos(a) * (u + 2), 6.5) && land(x + Math.sin(a) * (u + 2), z + Math.cos(a) * (u + 2)) < y + 0.5 * u + 0.4) u += 2; if (u > best[0]) best = [u, a]; } return best; };
     for (const t of [1, 2, 3, 4, 5]) {
       const list = []; for (let i = 16, side = 1; i < P.N - 18; i++) if (look[i] === t && look[i + 3] === t) { side = -side; const d = side * (P.wall[i] - 2.8 + rnd() * 0.9), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; list.push({ i, side, x, z, y: P.h[i], hx: x, hz: z, hy: P.h[i], vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); i += 9 + (rnd() * 8 | 0); if (list.length > 34) break; }
       if (list.length) this.add(KNOCK[t], list, 'knock', t);
       if (!FLOCK[t]) continue; const birds = [];
-      for (let i = 20, tries = 0; i < P.N - 20 && birds.length < 40; i += 5, tries++) { if (look[i] !== t) continue; const d = (rnd() < 0.5 ? -1 : 1) * (P.wall[i] + 3 + rnd() * 4), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; if (lookAt(zone, x, z) !== t || !gapOk(x, z, 1.5)) continue; const g = birds.length; for (let k = 0; k < 4; k++) { const bx = x + (rnd() - 0.5) * 3, bz = z + (rnd() - 0.5) * 3; const by = land(bx, bz); birds.push({ g, x: bx, z: bz, y: by, hx: bx, hz: bz, hy: by, vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); } i += 26; }
+      for (let i = 20, tries = 0; i < P.N - 20 && birds.length < 40; i += 5, tries++) { if (look[i] !== t) continue; const d = (rnd() < 0.5 ? -1 : 1) * (P.wall[i] + 8 + rnd() * 5), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; if (lookAt(zone, x, z) !== t || !gapOk(x, z, 6.5)) continue; const way = escape(x, z), g = birds.length; for (let k = 0; k < 4; k++) { const bx = x + (rnd() - 0.5) * 3, bz = z + (rnd() - 0.5) * 3; const by = land(bx, bz); birds.push({ g, way, x: bx, z: bz, y: by, hx: bx, hz: bz, hy: by, vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); } i += 26; }
       if (birds.length) this.add(FLOCK[t], birds, 'flock', t);
     }
     this.M = new THREE.Matrix4(); this.Q = new THREE.Quaternion(); this.E = new THREE.Euler(); this.V = new THREE.Vector3(); this.S = new THREE.Vector3(); this.update(0, [], 0);
@@ -160,13 +162,13 @@ export class Props {
   update(dt, cars, now) {
     const hit = [];
     for (const K of this.kinds) {
-      let moved = K.fresh; K.fresh = false;
+      let moved = K.fresh; K.fresh = false; const off = b => { const v = b.way[0] / 4 * (0.75 + 0.25 * Math.random()), a = b.way[1]; b.t = 0.001; b.vx = Math.sin(a) * v + (Math.random() - 0.5) * 1.2; b.vz = Math.cos(a) * v + (Math.random() - 0.5) * 1.2; b.vy = 6 + Math.random() * 3; b.a = v > 1 ? a : Math.random() * 6.28; this.hits++; };
       for (const [n, o] of K.list.entries()) {
         if (!o.t) {
           for (const k of cars) {
-            const dx = o.x - k.x, dz = o.z - k.z, q = dx * dx + dz * dz; if (Math.abs(o.y - k.y) > 4 || Math.abs(k.v) < 5) continue;
+            const dx = o.x - k.x, dz = o.z - k.z, q = dx * dx + dz * dz; if ((K.kind === 'flock' ? k.y - o.y > 8 || o.y - k.y > 16 : Math.abs(o.y - k.y) > 4) || Math.abs(k.v) < 5) continue;
             if (K.kind === 'knock' && q < 4) { const l = Math.sqrt(q) || 1, s = Math.sin(k.m), c = Math.cos(k.m); o.t = 0.001; o.vx = s * k.v * 0.75 + dx / l * 7; o.vz = c * k.v * 0.75 + dz / l * 7; o.vy = 6 + Math.random() * 4; o.w = 5 + Math.random() * 8; hit.push(k); this.hits++; }
-            else if (K.kind === 'flock' && q < 380) for (const b of K.list) if (b.g === o.g && !b.t) { const l = Math.sqrt(q) || 1; b.t = 0.001; b.vx = dx / l * 9 + (Math.random() - 0.5) * 7; b.vz = dz / l * 9 + (Math.random() - 0.5) * 7; b.vy = 6 + Math.random() * 3; b.a = Math.atan2(b.vx, b.vz); this.hits++; }
+            else if (K.kind === 'flock' && q < 700) for (const b of K.list) if (b.g === o.g && !b.t) off(b);
           }
           if (!o.t && K.t === 4 && K.kind === 'knock') { const w = o.side * (Math.sin(now * 0.0007 + n) - 1) * 1.3, tx = this.P.tx[o.i], tz = this.P.tz[o.i]; o.x = o.hx - tz * w; o.z = o.hz + tx * w; o.a = Math.atan2(-tz, tx); o.r = w / WEED; moved = true; } // tumbleweeds roll to and fro in the wind, away from the rail
           if (!o.t) { this.put(K, n, o, 1); continue; }

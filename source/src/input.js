@@ -35,23 +35,23 @@ function readPad(p) {
     // The d-pad shows up as one number, or as the last two axes. Triggers can be axes too.
     if (n >= 10) [dx, dy] = hat(p.axes[9]); else if (n >= 8) { dx = Math.round(ax(6)); dy = Math.round(ax(7)); }
     const [l, r] = wired ? [2, 5] : bitdo ? n >= 10 ? [4, 3] : n >= 8 ? [5, 4] : [] : [];
-    if (l !== undefined) { lt = Math.max(lt, pull(p.index + 'l', p.axes[l])); rt = Math.max(rt, pull(p.index + 'r', p.axes[r])); }
+    if (l !== undefined) { lt = Math.max(lt, pull(p.index + p.id + 'l', p.axes[l])); rt = Math.max(rt, pull(p.index + p.id + 'r', p.axes[r])); }
     if (small) { lt = val(L[4]); rt = val(L[5]); }
   }
   const sx = dz(ax(0)), sy = dz(ax(1)), f = v => v > 0.12 ? v : 0; lt = f(lt); rt = f(rt);
-  return { x: dx || sx, y: dy || sy, steer: Math.max(-1, Math.min(1, dx || Math.sign(sx) * Math.abs(sx) ** 1.3)), a: b(L[0]), b: b(L[1]), drift: b(L[2]), top: b(L[3]), view: b(L[8]), start: b(L[9]),
+  return { x: dx || sx, y: dy || sy, steer: Math.max(-1, Math.min(1, dx || Math.sign(sx) * Math.abs(sx) ** 1.3)), a: b(L[0]), b: b(L[1]), drift: b(L[2]), pen: b(L[2]), top: b(L[3]), view: b(L[8]), start: b(L[9]),
     gas: rt, brake: lt, paint: rt > 0.3, lb: b(L[4]), rb: b(L[5]), prev: b(L[4]), next: !small && b(L[5]), look: b(L[3]),
     left: dx < 0 || sx < -0.5, right: dx > 0 || sx > 0.5, up: dy < 0 || sy < -0.5, down: dy > 0 || sy > 0.5 };
 }
 const KEYS = [
-  { id: 'keys1', l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', a: 'Enter', b: 'Backspace', s: 'Escape', f: 'Space', prev: 'Comma', next: 'Period' },
-  { id: 'keys2', l: 'KeyA', r: 'KeyD', u: 'KeyW', d: 'KeyS', a: 'KeyE', b: 'KeyX', s: 'KeyP', f: 'ShiftLeft', prev: 'KeyQ', next: 'KeyR' },
+  { id: 'keys1', l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', d: 'ArrowDown', a: 'Enter', b: 'Backspace', s: 'Escape', f: 'Space', prev: 'Comma', next: 'Period', pen: 'Slash' },
+  { id: 'keys2', l: 'KeyA', r: 'KeyD', u: 'KeyW', d: 'KeyS', a: 'KeyE', b: 'KeyX', s: 'KeyP', f: 'ShiftLeft', prev: 'KeyQ', next: 'KeyR', pen: 'KeyZ' },
 ];
 function readKeys(k) {
   const h = c => down.has(c), l = h(k.l), r = h(k.r), u = h(k.u), d = h(k.d), f = h(k.f);
-  return { x: r - l, y: d - u, steer: r - l, a: h(k.a), b: h(k.b), start: h(k.s), view: h(k.s), gas: u ? 1 : 0, brake: d ? 1 : 0, drift: f, top: f, paint: f, lb: d, rb: u, prev: h(k.prev), next: h(k.next), look: h(k.next), left: l, right: r, up: u, down: d };
+  return { x: r - l, y: d - u, steer: r - l, a: h(k.a), b: h(k.b), start: h(k.s), view: h(k.s), gas: u ? 1 : 0, brake: d ? 1 : 0, drift: f, pen: h(k.pen), top: f, paint: f, lb: d, rb: u, prev: h(k.prev), next: h(k.next), look: h(k.next), left: l, right: r, up: u, down: d };
 }
-const BTN = ['a', 'b', 'drift', 'top', 'start', 'view', 'paint', 'lb', 'rb', 'prev', 'next', 'left', 'right', 'up', 'down'];
+const BTN = ['a', 'b', 'drift', 'pen', 'top', 'start', 'view', 'paint', 'lb', 'rb', 'prev', 'next', 'left', 'right', 'up', 'down'];
 // Returns every device with its held state plus "hit": buttons pressed this frame.
 export function poll(now) {
   const out = new Map();

@@ -48,7 +48,7 @@ const CRAG = ['#6b6580', '#5f5974', '#78718c', '#665f7b'], CAP = ['#c9c3dc', '#d
 function crag(R) {
   const pos = [], cols = [], W = LAND.MX + 1, m = R.rock, at = v => [((v % W) / LAND.MX * 2 - 1) * PX, m.g[v], (Math.floor(v / W) / LAND.MZ * 2 - 1) * PZ];
   for (let i = 0; i < m.solid.length; i += 3) { const t = m.solid.slice(i, i + 3).map(at), y = (t[0][1] + t[1][1] + t[2][1]) / 3, k = i / 3 * 7 % 11; pos.push(...t.flat()); col.set(y > 37 + k * 0.6 ? CAP[k % 2] : CRAG[k % 4]); for (let v = 0; v < 3; v++) cols.push(col.r, col.g, col.b); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); g.computeVertexNormals(); const q = new THREE.Mesh(g, matD); q.userData.rock = [9, 14]; return q; // a shortcut opens a hole this wide and high
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); g.computeVertexNormals(); const q = new THREE.Mesh(g, matD); return q;
 }
 // The page cut into 8 by 8 squares, keeping only the ones this theme touches, so nothing is drawn where it can't be seen.
 function patch(zone, t, R) {
@@ -129,7 +129,7 @@ export function buildWorld(track) {
   if (posts.length) { const m = new THREE.InstancedMesh(colGeo(), mat, posts.length); posts.forEach((q, i) => { m.setMatrixAt(i, M.compose(V.set(q[0], q[4], q[2]), Q.identity(), S.set(1, q[1] - q[4], 1))); m.setColorAt(i, col.set(THEMES[q[3]].post)); }); scene.add(m); }
   // Mine: rock tunnels and lantern frames over the road
   if (look.includes(3)) {
-    const g = archGeo(P, tunnel, rnd); if (g) { const m = new THREE.Mesh(g, matD); m.userData.rock = [6.4, 6.8]; scene.add(m); }
+    const g = archGeo(P, tunnel, rnd); if (g) scene.add(new THREE.Mesh(g, matD));
     const at = []; for (let i = 14; i < P.N - 16; i += 9) if (tunnel[i]) at.push(i);
     if (at.length) { const [wood, glow] = frameGeo(), a = new THREE.InstancedMesh(wood, mat, at.length), b = new THREE.InstancedMesh(glow, new THREE.MeshBasicMaterial({ color: '#ffd35a' }), at.length); at.forEach((i, k) => { M.compose(V.set(P.x[i], P.h[i] + UP, P.z[i]), Q.setFromAxisAngle(Y, Math.atan2(P.tx[i], P.tz[i])), S.set(1, 1, 1)); a.setMatrixAt(k, M); b.setMatrixAt(k, M); }); scene.add(a, b); }
   }

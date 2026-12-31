@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { mat, part, join, box, cyl, cone, tor, H } from './shapes.js';
 import { COLORS, INK, ROAD, UP } from './world.js';
-import { cutAt, ROLL, GUN, SUPER, STUN, SHIELD, GROW, PUFF, POUR } from './items.js';
+import { Rings } from './portal.js';
+import { ROLL, GUN, SUPER, STUN, SHIELD, GROW, PUFF, POUR } from './items.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), sm = (a, b, t) => { t = clamp((t - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const V = new THREE.Vector3(), S = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), M = new THREE.Matrix4();
 const once = f => { const made = new Map(); return (...a) => { const k = a.join(); if (!made.has(k)) made.set(k, f(...a)); return made.get(k); }; }; // each picture and shape is made only once
@@ -15,19 +16,20 @@ const rocket = (c, x = '') => svg(`<g transform="translate(9.2 -9) rotate(45 50 
 const ICON = {
   splat: c => svg(`<path d="M50 14c10 0 8 14 20 12s18 8 12 18 10 12 6 22-16 4-22 12-20 8-24 0-18 4-24-6 6-14 0-24 4-18 14-16 8-18 18-18z" fill="${c}"/><circle cx="16" cy="18" r="6" fill="${c}"/><circle cx="86" cy="84" r="6" fill="${c}"/>`),
   boost: () => svg('<path d="M16 50 50 18l34 32v18L50 38 16 68zM16 78 50 46l34 32v10L50 60 16 88z" fill="#ffc21a"/>'),
+  double: () => svg([[0, 26], [44, 4]].map(([x, y]) => `<path transform="translate(${x} ${y}) scale(.62)" stroke-width="9" d="M8 50 46 14l38 36v20L46 36 8 70zM8 84 46 48l38 36v14L46 66 8 98z" fill="#ffc21a"/>`).join('')),
   shield: c => svg(`<path d="M50 8 86 20v28q0 30-36 46Q14 78 14 48V20z" fill="${c}"/><path d="M50 24v52" stroke="#fff" stroke-width="9"/><path d="M30 42h40" stroke="#fff" stroke-width="9"/>`),
   gun: c => svg(`<path d="M10 30h66v22H50l-4 12H34l-4 24H12l6-36h-8z" fill="${c}"/><path d="M76 32h12v18H76z" fill="#ff7a1f"/>`),
   homing: c => rocket(c), first: () => rocket('#ffc21a', '<path d="M6 40V10l12 12L28 6l10 16L50 10v30z" fill="#fff" transform="translate(6 6) scale(.72)"/>'),
   super: () => svg('<path d="M58 6 18 56h26l-8 38 46-54H54z" fill="#ffc21a"/>'),
   smoke: () => svg('<path d="M24 80a17 17 0 0 1-4-33 19 19 0 0 1 24-24 21 21 0 0 1 36 14 19 19 0 0 1-2 43z" fill="#8b8e9a"/><path d="M34 60a11 11 0 0 1 20-6M58 42a10 10 0 0 1 14 6" fill="none" stroke="#fff"/>'),
   grow: c => svg(`<path d="M22 66 32 42h36l10 24v20H22z" fill="${c}"/><path d="M34 62l5-13h22l5 13z" fill="#fff"/><path d="M24 86h13v8H24zM63 86h13v8H63z" fill="${INK}"/><path d="M50 4 66 20H56v12H44V20H34zM4 52l12-12v8h1v8h-1v8zM96 52 84 40v8h-1v8h1v8z" fill="#ffc21a"/>`),
-  shortcut: () => svg(`<path d="M34 8h32l22 84H12z" fill="${ROAD}"/><path d="M50 18v14M50 44v16M50 72v18" stroke="#fff"/>`),
+  portal: c => svg(`<g fill="none">${[[67, 34, 19, 25], [35, 62, 22, 29]].map(q => `<ellipse cx="${q[0]}" cy="${q[1]}" rx="${q[2]}" ry="${q[3]}" fill="#fffefa" stroke-width="19"/><ellipse cx="${q[0]}" cy="${q[1]}" rx="${q[2]}" ry="${q[3]}" stroke="${c}" stroke-width="9"/>`).join('')}</g>`),
 };
 // What to show for a car: pictures flicker by while a box opens, and a bar runs down for the abilities that last.
 export const picture = (what, color) => ICON[what](color);
 export function slot(k, kinds) {
   const on = k.gun > 0 ? ['gun', k.gun / GUN] : k.auto > 0 ? ['super', k.auto / SUPER] : k.item || k.next ? null : k.big > 0 ? ['grow', k.big / GROW] : k.shield > 0 ? ['shield', k.shield / SHIELD] : null, what = on ? on[0] : k.next ? kinds[Math.floor((ROLL - k.roll) * 13) % kinds.length] : k.item;
-  return what ? `<div class="slot ${k.armed ? 'armed' : ''}">${ICON[what](COLORS[k.color].c)}${on ? `<b><i style="width:${Math.ceil(on[1] * 20) * 5}%"></i></b>` : ''}</div>` : '';
+  return what ? `<div class="slot ${k.jam > 0 && !on ? 'jam' : k.armed ? 'armed' : ''}">${ICON[what](COLORS[k.color].c)}${on ? `<b><i style="width:${Math.ceil(on[1] * 20) * 5}%"></i></b>` : ''}</div>` : '';
 }
 
 const FUME = ['#8d909b', '#747783', '#5d606c'];
@@ -54,8 +56,9 @@ const fin = (() => { const h = new THREE.Shape(); h.moveTo(0, 0.4); h.lineTo(1.1
 const rocketG = once((c, gold) => join([part(cone, c, [0, 0, 1.5], [0.42, 1, 0.42], [H, 0, 0]), part(cyl, c, [0, 0, 0], [0.5, 2, 0.5], [H, 0, 0]), ...[-0.8, 0.8].map(z => part(cyl, darker(c), [0, 0, z], [0.53, 0.2, 0.53], [H, 0, 0])), ...[0, 1, 2, 3].map(i => part(fin, '#fffefa', [0, 0, -0.8], [1, 1, 1], [0, 0, i * H + 0.78])), ...(gold ? [part(tor, '#f23a4c', [0, 0, 0.35], [0.7, 0.7, 0.4])] : [])]));
 const gunG = once(c => join([part(cyl, INK, [0, 0.1, 0], [0.55, 0.35, 0.55]), part(box, c, [0, 0.45, -0.1], [1.15, 0.42, 1.2]), part(box, '#ffc21a', [0, 0.72, -0.1], [0.5, 0.2, 0.9]), ...[-0.33, 0.33].flatMap(x => [[0.19, 2.6, 1.7, '#e9ecf6'], [0.29, 0.55, 2.9, '#ff7a1f'], [0.25, 0.3, 0.8, INK]].map(([r, l, z, q]) => part(cyl, q, [x, 0.5, z], [r, l, r], [H, 0, 0])))]));
 const crayonG = once(c => join([part(cone, c, [0, 0.95, 0], [0.8, 1.9, 0.8], [Math.PI, 0, 0]), part(cyl, c, [0, 5.8, 0], [1, 8, 1]), part(cyl, '#fffefa', [0, 5.8, 0], [1.03, 4.4, 1.03]), ...[2.6, 9].map(y => part(cyl, darker(c), [0, y, 0], [1.05, 0.5, 1.05]))]));
-const blobG = once((R, seed) => { const h = new THREE.Shape(); for (let i = 0; i <= 60; i++) { const a = i / 30 * Math.PI, r = R * (0.78 + 0.13 * Math.sin(a * 5 + seed) + 0.12 * Math.sin(a * 8 + seed * 2)); h[i ? 'lineTo' : 'moveTo'](r * Math.cos(a), r * Math.sin(a)); } return new THREE.ShapeGeometry(h).rotateX(-H); });
-const splatG = once(c => join([[4.1, 1, darker(c), 0, 0, 0], [3.7, 1, c, 0, 0, 0.03], [0.7, 1.4, c, 4.3, 1.5, 0.02], [0.55, 2, c, -4, 2.4, 0.02], [0.75, 3, c, -3.7, -2.6, 0.02], [0.5, 4, c, 3.2, -3.4, 0.02], [0.7, 4, '#ffffff', -1.3, 1.4, 0.05]].map(([r, s, q, x, z, y]) => part(blobG(r, s), q, [x, y, z]))));
+// The same shape cut into rings, so that it can bend over hills and bridges
+const ringsG = once((R, seed) => { const at = [0, 0, 0], ix = [], n = 40, m = 4; for (let q = 1; q <= m; q++) for (let i = 0; i < n; i++) { const a = i / n * 2 * Math.PI, r = q / m * R * (0.78 + 0.13 * Math.sin(a * 5 + seed) + 0.12 * Math.sin(a * 8 + seed * 2)), o = 1 + (q - 1) * n, j = (i + 1) % n; at.push(r * Math.cos(a), 0, -r * Math.sin(a)); if (q === 1) ix.push(0, 1 + i, 1 + j); else ix.push(o - n + i, o + i, o + j, o - n + i, o + j, o - n + j); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(at.map((_, i) => i % 3 === 1 ? 1 : 0), 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(at.length / 3 * 2).fill(0), 2)); g.setIndex(ix); return g; });
+const splatG = once(c => join([[4.1, 1, darker(c), 0, 0, 0], [3.7, 1, c, 0, 0, 0.03], [0.7, 1.4, c, 4.3, 1.5, 0.02], [0.55, 2, c, -4, 2.4, 0.02], [0.75, 3, c, -3.7, -2.6, 0.02], [0.5, 4, c, 3.2, -3.4, 0.02], [0.7, 4, '#ffffff', -1.3, 1.4, 0.05]].map(([r, s, q, x, z, y]) => part(ringsG(r, s), q, [x, y, z]))));
 const plain = once(c => new THREE.MeshBasicMaterial({ color: c })), flatM = once(() => new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
 
 const puffG = once(() => new THREE.IcosahedronGeometry(1, 2)), bubbleG = once(() => new THREE.SphereGeometry(1, 28, 18));
@@ -73,43 +76,10 @@ class Ribbon { // a flat strip that follows a list of points
   }
   drop() { this.m.removeFromParent(); this.m.geometry.dispose(); this.m.material.dispose(); }
 }
-// ---- Scenery that steps aside for a shortcut --------------------------------
-class Clearing {
-  constructor(world) { this.world = world; this.held = new Map(); this.rocks = new Map(); }
-  // Finds everything in the way of a new shortcut.
-  add(cut) {
-    const hit = (x, z, room) => { let b = 1e9, at = null; for (let i = 0; i < cut.pts.length; i += 2) { const p = cut.pts[i], q = (p.x - x) ** 2 + (p.z - z) ** 2; if (q < b) { b = q; at = p; } } return b < room * room ? at : null; };
-    for (const m of this.world.scene.children) {
-      if (m.isInstancedMesh) {
-        const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox, wide = m.userData.rail ? 0.4 : Math.max(b.max.x, -b.min.x, b.max.z, -b.min.z) * 0.85;
-        for (let n = 0; n < m.count; n++) {
-          const key = m.id + ':' + n; let h = this.held.get(key); if (h) M.copy(h.M); else m.getMatrixAt(n, M); M.decompose(V, Q, S); const p = hit(V.x, V.z, 5.2 + wide * S.x); if (!p || V.y + b.min.y * S.y > p.y + 6 || V.y + b.max.y * S.y < p.y - 0.6) continue;
-          if (!h) this.held.set(key, h = { m, n, M: M.clone(), k: 1, cuts: [] }); h.cuts.push([cut, p.l]);
-        }
-      } else if (m.userData.rock) {
-        const [wide, high] = m.userData.rock, p = m.geometry.attributes.position, R = this.rocks.get(m) || { all: p.array.slice(), cuts: new Map() }, list = []; this.rocks.set(m, R);
-        for (let i = 0; i < p.count; i += 3) { const a = R.all, j = i * 3, y = (a[j + 1] + a[j + 4] + a[j + 7]) / 3, q = hit((a[j] + a[j + 3] + a[j + 6]) / 3, (a[j + 2] + a[j + 5] + a[j + 8]) / 3, wide); if (q && y < q.y + high && y > q.y - 1) list.push(j); }
-        if (list.length) R.cuts.set(cut, { list, on: false });
-      }
-    }
-  }
-  // Each thing shrinks away as the crayon reaches it, and grows back once the shortcut fades.
-  step(dt) {
-    for (const [key, h] of this.held) {
-      h.cuts = h.cuts.filter(q => !q[0].back); const away = h.cuts.some(q => q[0].tip > q[1] - 4), k = clamp(h.k + (away ? -5 : 2.2) * dt, 0, 1);
-      if (k !== h.k) { h.k = k; h.m.setMatrixAt(h.n, k === 1 ? h.M : M.copy(h.M).scale(S.setScalar(Math.max(k, 1e-4)))); h.m.instanceMatrix.needsUpdate = true; } if (k === 1 && !h.cuts.length) this.held.delete(key);
-    }
-    for (const [m, R] of this.rocks) {
-      let fresh = false; for (const [cut, c] of R.cuts) { if (cut.back) { R.cuts.delete(cut); fresh = true; } else if (!c.on && cut.tip > cut.L * 0.4) c.on = fresh = true; } if (!fresh) continue;
-      const p = m.geometry.attributes.position; p.array.set(R.all); for (const c of R.cuts.values()) if (c.on) for (const j of c.list) p.array.fill(0, j, j + 9); p.needsUpdate = true;
-    }
-  }
-  reset() { for (const h of this.held.values()) { h.m.setMatrixAt(h.n, h.M); h.m.instanceMatrix.needsUpdate = true; } for (const [m, R] of this.rocks) { m.geometry.attributes.position.array.set(R.all); m.geometry.attributes.position.needsUpdate = true; } }
-}
 // ---- Everything that is drawn during a race ---------------------------------
 export class Show {
-  constructor(group, world, race, cars, bit, dust) {
-    Object.assign(this, { dust, group, race, cars, bit, I: race.items, bangs: [], live: new Map(), per: cars.map(() => ({ trail: [] })), clearing: new Clearing(world) });
+  constructor(group, race, cars, bit, dust) {
+    Object.assign(this, { dust, group, race, cars, bit, I: race.items, bangs: [], rings: new Set(), live: new Map(), per: cars.map(() => ({ trail: [] })) });
     this.boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(2, 2, 2), boxMat(), this.I.boxes.length); this.boxes.frustumCulled = false; group.add(this.boxes);
     this.shots = new THREE.InstancedMesh(shotG(), new THREE.MeshBasicMaterial(), 120); this.shots.frustumCulled = false; this.shots.setColorAt(0, new THREE.Color('#fff')); this.shots.count = 0; group.add(this.shots);
   }
@@ -121,24 +91,24 @@ export class Show {
   // Makes something the first time it is seen, moves it every frame, and removes it when the rules let go of it.
   each(list, make, move) { for (const o of list) { let v = this.live.get(o); if (!v) this.live.set(o, v = make(o)); v.seen = this.tick; move(o, v); } }
   update(dt, now) {
-    const { I, race, bit } = this, t = now / 1000; this.tick = now;
+    const { I, race, bit, group } = this, t = now / 1000; this.tick = now;
     I.boxes.forEach((b, i) => { const s = b.off ? Math.max(1e-4, 1 - b.off * 4) : 1; this.boxes.setMatrixAt(i, M.compose(V.set(b.x, b.y + 1.75 + 0.2 * Math.sin(t * 3 + i), b.z), Q.setFromEuler(E.set(0.25, t * 1.8 + i * 0.5, 0.2)), S.setScalar(s))); }); this.boxes.instanceMatrix.needsUpdate = true;
     const n = Math.min(120, I.shots.length); for (let i = 0; i < n; i++) { const s = I.shots[i]; this.shots.setMatrixAt(i, M.makeTranslation(s.x, s.y, s.z)); this.shots.setColorAt(i, plain(this.color(s.k)).color); } this.shots.count = n; this.shots.instanceMatrix.needsUpdate = this.shots.instanceColor.needsUpdate = true;
-    this.each(I.splats, p => { const m = this.mesh(splatG(this.color(p.k)), flatM()), a = race.place(p.k, -2), b = race.place(p.k, -6); m.rotation.order = 'YXZ'; m.rotation.set(-Math.atan2(a.y - b.y, 4), p.a, 0); m.position.set(p.x, p.y + UP + 0.09, p.z); for (let i = 0; i < 20; i++) bit(p.x, p.y + 0.6, p.z, this.color(p.k), 0.34, 0.6, 6, 9); return { m }; },
+    this.each(I.splats, p => { const m = this.mesh(this.lay(splatG(this.color(p.k)).clone(), p), flatM()); m.rotation.y = p.a; m.position.set(p.x, p.y + UP + 0.09, p.z); for (let i = 0; i < 20; i++) bit(p.x, p.y + 0.6, p.z, this.color(p.k), 0.34, 0.6, 6, 9); return { m, end: () => m.geometry.dispose() }; },
       (p, v) => { const s = Math.max(0.01, (1 + 0.25 * Math.exp(-p.t * 9) * Math.cos(p.t * 26) - Math.exp(-p.t * 16)) * (1 - sm(13, 14, p.t))); v.m.scale.set(s, 1, s); });
     this.each(I.rockets, r => { const m = this.mesh(rocketG(r.gold ? '#ffc21a' : this.color(r.k), r.gold)); m.rotation.order = 'YXZ'; m.scale.setScalar(r.gold ? 1.3 : 0.85); return { m }; }, (r, v) => {
       if (r.vx === undefined) return; const l = Math.hypot(r.vx, r.vy, r.vz) || 1, q = 1.7 * v.m.scale.x / l; v.m.position.set(r.x, r.y, r.z); v.m.rotation.set(-Math.atan2(r.vy, Math.hypot(r.vx, r.vz)), Math.atan2(r.vx, r.vz), 0);
       if (dt) for (let i = 0; i < 3; i++) bit(r.x - r.vx * (q + i / 3), r.y - r.vy * (q + i / 3), r.z - r.vz * (q + i / 3), i ? '#fff' : '#ffa21c', i ? 0.19 : 0.3, i ? 0.45 : 0.2, 0.6, 1); });
     this.each(I.smokes, c => ({ m: this.group.add(new THREE.Group()).children.at(-1), puffs: new Map(), end() { for (const q of this.puffs.values()) for (const p of q) p.m.material.dispose(); } }), (c, v) => this.fumes(c, v, dt));
-    this.each(I.cuts, c => this.cut(c), (c, v) => this.drawCut(c, v, t));
-    for (const [c, v] of this.live) if (v.seen !== now) { if (v.fade) { if ((v.gone = (v.gone || 0) + dt) < 0.8) { c.back = true; v.fade(1 - v.gone / 0.8); continue; } v.drop(); } else { v.m.removeFromParent(); v.end?.(); } this.live.delete(c); }
-    this.clearing.step(dt); race.karts.forEach((k, i) => this.car(k, this.cars[i], this.per[i], dt, t));
+    this.each(I.portals, p => { const r = new Rings(p, group, [crayonG(this.color(p.k)), mat], bit); return { r, fade: k => r.close(k), drop: () => { r.drop(); this.rings.delete(r); }, new: this.rings.add(r) }; }, (p, v) => v.r.step(dt));
+    for (const [c, v] of this.live) if (v.seen !== now) { if (v.fade) { if ((v.gone = (v.gone || 0) + dt) < 0.8) { v.fade(1 - v.gone / 0.8); continue; } v.drop(); } else { v.m.removeFromParent(); v.end?.(); } this.live.delete(c); }
+    race.karts.forEach((k, i) => this.car(k, this.cars[i], this.per[i], dt, t));
     this.bangs = this.bangs.filter(b => { const u = (b.t += dt) / 0.5; if (b.o) b.m.position.set(b.o.x, b.o.y + 1.4, b.o.z); b.m.scale.setScalar(b.size * Math.min(1, 0.25 + u * 5)); b.m.material.opacity = 1 - sm(0.45, 1, u); b.m.material.rotation = 0.3 * u; if (u < 1) return true; b.m.removeFromParent(); b.m.material.dispose(); return false; });
   }
   // Exhaust smoke: a few round puffs for every bit of road. They come out of the car, spread over the road and shrink away at the end.
   fumes(c, v, dt) {
     if (dt && c.t < POUR) for (let n = 0; n < 2; n++) this.bit(c.k.x - Math.sin(c.k.a) * 2.4, c.k.y + 0.7, c.k.z - Math.cos(c.k.a) * 2.4, FUME[n + 1], 0.55, 0.5, 2, 4);
-    for (const p of c.puffs) if (!v.puffs.has(p)) v.puffs.set(p, [-0.72, -0.25, 0.25, 0.72].map(o => {
+    for (const p of c.puffs) if (!v.puffs.has(p)) v.puffs.set(p, [-0.62, -0.2, 0.2, 0.62].map(o => {
       const m = new THREE.Mesh(puffG(), new THREE.MeshLambertMaterial({ color: FUME[Math.random() * 3 | 0], emissive: '#26272f', transparent: true, flatShading: true })), d = o * p.w + Math.random() * 2 - 1, r = (2.7 + Math.random() * 1.7) * Math.min(1, p.w / 7), q = { m, r, fade: 1, x: p.x - p.tz * d, z: p.z + p.tx * d, y: p.y + Math.random() ** 1.5 * 2.2, x0: p.x - p.tz * p.d, z0: p.z + p.tx * p.d, spin: Math.random() - 0.5 };
       m.renderOrder = 6; v.m.add(m);
       // Seen from outside the cloud is thick. For a player inside it the puffs thin out, so that their own car stays visible, and the fog does the rest.
@@ -148,6 +118,12 @@ export class Show {
       if (p.t >= PUFF) { for (const q of list) { q.m.removeFromParent(); q.m.material.dispose(); } v.puffs.delete(p); continue; }
       const u = p.t, h = Math.min(1, u * 2.2), end = 1 - sm(PUFF - 1, PUFF, u); for (const q of list) { const s = Math.max(0.01, q.r * (1 - Math.exp(-u * 5)) * (0.4 + 0.6 * end)); q.fade = end; q.m.position.set(q.x0 + (q.x - q.x0) * h, q.y + q.r * 0.32 * h + u * 0.16, q.z0 + (q.z - q.z0) * h); q.m.rotation.y = q.spin * u; q.m.scale.set(s, s * 0.85, s); }
     }
+  }
+  // Bends a splat so that it lies on the road, also over the top of a hill or a bridge.
+  lay(g, p) {
+    const P = this.race.path, v = g.attributes.position, s = Math.sin(p.a), c = Math.cos(p.a);
+    const high = q => { let b = 1e9, at = p.s; for (let o = -7; o <= 7; o += 0.5) { const r = P.at(p.s + o), l = (r.x - q.x) ** 2 + (r.z - q.z) ** 2; if (l < b) { b = l; at = p.s + o; } } return P.at(at).y; };
+    for (let i = 0; i < v.count; i++) { const x = v.getX(i), z = v.getZ(i); v.setY(i, v.getY(i) + high({ x: p.x + x * c + z * s, z: p.z - x * s + z * c }) - p.y); } return g;
   }
   // Splats are not drawn for players in learning mode.
   splats(on) { for (const p of this.I.splats) { const v = this.live.get(p); if (v) v.m.visible = on; } }
@@ -171,15 +147,5 @@ export class Show {
     }
     if (k.wet && dt && Math.abs(k.v) > 4) { const s = this.I.splats.find(p => (p.x - k.x) ** 2 + (p.z - k.z) ** 2 < p.r ** 2); if (s) this.bit(k.x + Math.random() * 2 - 1, k.y + 0.3, k.z + Math.random() * 2 - 1, this.color(s.k), 0.26, 0.6, 5, 6); }
   }
-  // A crayon draws the shortcut: an edge in the car's color, a dark road and a dashed line
-  cut(c) {
-    const q = this.color(c.k), g = this.group, layers = [new Ribbon(wax(5, 10), q, 4, g), new Ribbon(wax(11, 4), '#4b5278', 5, g), new Ribbon(wax(23, 4), '#4b5278', 5, g)], dash = [], dm = new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, depthWrite: false }), dg = new THREE.PlaneGeometry(0.5, 3.2).rotateX(-H), pen = this.mesh(crayonG(q)); c.tip = 0; this.clearing.add(c);
-    return { layers, dash, dm, dg, pen, fade: k => { for (const l of layers) l.m.material.opacity = k; dm.opacity = k; }, drop: () => { for (const l of layers) l.drop(); for (const d of dash) d.removeFromParent(); pen.removeFromParent(); dm.dispose(); dg.dispose(); } };
-  }
-  drawCut(c, v, t) {
-    if (c.tip >= c.L) return; c.tip = Math.min(c.L, c.t * 95); const e = cutAt(c, c.tip), pts = [...c.pts.filter(p => p.l < c.tip), e]; v.layers.forEach((l, i) => l.set(pts, i ? 4.6 : 5.6, 0, UP + 0.04 + i * 0.03, i === 2 ? 13 : 9));
-    while (v.dash.length < (c.tip - 3) / 7) { const l = v.dash.length * 7 + 3, a = cutAt(c, l), m = this.mesh(v.dg, v.dm); m.position.set(a.x, a.y + UP + 0.15, a.z); m.rotation.order = 'YXZ'; m.rotation.set(-Math.atan2(cutAt(c, l + 2).y - a.y, 2), Math.atan2(a.tx, a.tz), 0); m.renderOrder = 6; v.dash.push(m); }
-    const w = 3.6 * Math.sin(t * 26), a = Math.atan2(e.tx, e.tz); v.pen.visible = c.tip < c.L; v.pen.position.set(e.x - e.tz * w, e.y + 0.2, e.z + e.tx * w); v.pen.rotation.set(0.35, a, 0.35 + 0.1 * Math.sin(t * 26)); this.bit(v.pen.position.x, e.y + 0.4, v.pen.position.z, this.color(c.k), 0.3, 0.5, 3, 5);
-  }
-  dispose() { this.clearing.reset(); for (const v of this.live.values()) { v.drop?.(); v.end?.(); } for (const m of [this.boxes, this.shots]) m.dispose(); this.shots.material.dispose(); for (const b of this.bangs) b.m.material.dispose(); for (const v of this.per) { v.rain?.forEach(r => r.drop()); v.bubble?.forEach(b => b.material.dispose()); } }
+  dispose() { for (const v of this.live.values()) { v.drop?.(); v.end?.(); } for (const m of [this.boxes, this.shots]) m.dispose(); this.shots.material.dispose(); for (const b of this.bangs) b.m.material.dispose(); for (const v of this.per) { v.rain?.forEach(r => r.drop()); v.bubble?.forEach(b => b.material.dispose()); } }
 }
