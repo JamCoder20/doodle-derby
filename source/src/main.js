@@ -24,8 +24,8 @@ const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // ---- Button pictures --------------------------------------------------------
 const glyph = (on, big = '') => `<svg class="glyph ${big}" viewBox="0 0 100 100">${[['t', 50, 20], ['l', 20, 50], ['r', 80, 50], ['b', 50, 80]].map(([k, x, y]) => `<circle cx="${x}" cy="${y}" r="16" fill="${on === k ? '#ffc21a' : '#fff'}" stroke="${INK}" stroke-width="7"/>`).join('')}</svg>`;
 const STICK = `<svg class="glyph" viewBox="0 0 100 100"><path d="M4 50l18-16v32zM96 50 78 34v32z" fill="#fff" stroke="${INK}" stroke-width="6" stroke-linejoin="round"/><circle cx="50" cy="50" r="22" fill="#ffc21a" stroke="${INK}" stroke-width="7"/></svg>`;
-const KEYCAP = { keys1: { a: 'Enter', back: 'Backspace', go: '↑', steer: '← →', lb: '↓', rb: '↑', drift: 'Space', top: 'Space', pen: '/', paint: 'Space', rt: 'Enter', lt: ',', prev: ',', next: '.', view: 'Esc', move: 'Arrow keys' }, keys2: { a: 'E', back: 'X', go: 'W', steer: 'A D', lb: 'S', rb: 'W', drift: 'Shift', top: 'Shift', pen: 'Z', paint: 'Shift', rt: 'E', lt: 'Q', prev: 'Q', next: 'R', view: 'P', move: 'W A S D' } };
-const btn = (dev, on) => KEYCAP[dev] ? `<kbd>${KEYCAP[dev][on]}</kbd>` : ({ lb: 'L', rb: 'R', prev: 'L', next: 'R' })[on] ? `<kbd class="bump">${{ lb: 'LB', rb: 'RB', prev: 'LB', next: 'RB' }[on]}</kbd>` : on === 'go' || on === 'rt' ? '<kbd class="trig">RT</kbd>' : on === 'lt' ? '<kbd class="trig">LT</kbd>' : on === 'view' ? '<kbd class="view1">−</kbd>' : on === 'steer' || on === 'move' ? STICK : glyph(on === 'back' ? 'r' : on === 'drift' || on === 'pen' ? 'l' : on === 'top' ? 't' : 'b');
+const KEYCAP = { keys1: { a: 'Enter', back: 'Backspace', go: '↑', steer: '← →', lb: '↓', rb: '↑', drift: 'Space', top: 'Space', pen: '/', paint: 'Space', lt: ',', prev: ',', next: '.', view: 'Esc', move: 'Arrow keys' }, keys2: { a: 'E', back: 'X', go: 'W', steer: 'A D', lb: 'S', rb: 'W', drift: 'Shift', top: 'Shift', pen: 'Z', paint: 'Shift', lt: 'Q', prev: 'Q', next: 'R', view: 'P', move: 'W A S D' } };
+const btn = (dev, on) => KEYCAP[dev] ? `<kbd>${KEYCAP[dev][on]}</kbd>` : ({ lb: 'L', rb: 'R', prev: 'L', next: 'R' })[on] ? `<kbd class="bump">${{ lb: 'LB', rb: 'RB', prev: 'LB', next: 'RB' }[on]}</kbd>` : on === 'go' || on === 'paint' ? '<kbd class="trig">RT</kbd>' : on === 'lt' ? '<kbd class="trig">LT</kbd>' : on === 'view' ? '<kbd class="view1">−</kbd>' : on === 'steer' || on === 'move' ? STICK : glyph(on === 'back' ? 'r' : on === 'drift' || on === 'pen' ? 'l' : on === 'top' ? 't' : 'b');
 const ord = n => ['1st', '2nd', '3rd'][n - 1] || n + 'th', ordHtml = n => `${n}<small>${ord(n).slice(-2)}</small>`;
 
 // ---- Renderer ---------------------------------------------------------------
@@ -61,16 +61,16 @@ const LOGO = `<div class="logo">Doodle Derby<svg viewBox="0 0 600 60" preserveAs
 const STAR = `<svg class="star" viewBox="0 0 100 100"><path d="M50 8l13 27 30 4-22 21 6 30-27-15-27 15 6-30L7 39l30-4z" fill="#fff" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/></svg>`; // learning mode is on
 // Secrets on the keyboard go to whoever plays on it, or else to player 1.
 const typist = () => players.find(p => KEYCAP[p.dev]) || players[0];
-const ORANGE = COLORS.findIndex(c => c.name === 'Orange'), VETTE = CARS.findIndex(c => c[0] === 'stingray');
-// A secret: the orange Corvette, ready to go. Anyone else in orange gets the color that this player had.
-function corvette(p, dev) {
+const GIFTS = [['orange', 'stingray'], ['pink', 'monster'], ['green', 'mustang']].map(([hit, car]) => ({ hit, color: COLORS.findIndex(c => c.name.toLowerCase() === hit), car: CARS.findIndex(c => c[0] === car) }));
+// Secrets: the orange Corvette, the pink monster truck and the green Mustang, ready to go. Anyone else in that color gets the one that this player had.
+function give({ color, car }, p, dev) {
   if (!p) { if (players.length > 3) return; players.push(p = { dev, color: free(players.length, 1), car: 0, wins: 0, learn: false }); }
-  const other = players.find(q => q !== p && q.color === ORANGE); if (other) other.color = p.color;
-  Object.assign(p, { color: ORANGE, car: VETTE, ready: true }); snd.play('rev');
+  const other = players.find(q => q !== p && q.color === color); if (other) other.color = p.color;
+  Object.assign(p, { color, car, ready: true }); snd.play('rev');
 }
 function joinStep() {
   for (const [id, d] of devs) {
-    const p = players.find(q => q.dev === id); if (d.hit.orange) { corvette(d.pad ? p : typist(), id); continue; }
+    const p = players.find(q => q.dev === id), gift = GIFTS.find(g => d.hit[g.hit]); if (gift) { give(gift, d.pad ? p : typist(), id); continue; }
     if (!p) { if (d.hit.a && players.length < 4) { players.push({ dev: id, color: free(players.length, 1), car: 0, wins: 0, learn: false }); snd.play('ok'); } continue; }
     if (d.hit.b) { if (p.ready) p.ready = false; else players = players.filter(q => q !== p); snd.play('back'); continue; }
     if (!p.ready && (d.hit.left || d.hit.right)) { p.car = (p.car + (d.hit.right ? 1 : CARS.length - 1)) % CARS.length; snd.play('tick'); }
@@ -290,10 +290,10 @@ function dab(t, q, x, z) { const n = q.length; zoneGrid([[t, n ? [q[n - 2], q[n 
 const r1 = v => Math.round(v * 10) / 10;
 function paintStep(d, dt) {
   if (D.ask) { // "Start the race?" The short wait keeps a double press from answering it
-    if (now - D.ask > 250) { if (d.hit.b) { D.ask = 0; snd.play('back'); } else if (d.hit.rt) { track.paint = D.paint; snd.play('ok'); if (!gp) return startRace(true); gp.drawn.push(track); return nextDrawing(); } }
+    if (now - D.ask > 250) { if (d.hit.b) { D.ask = 0; snd.play('back'); } else if (d.hit.a) { track.paint = D.paint; snd.play('ok'); if (!gp) return startRace(true); gp.drawn.push(track); return nextDrawing(); } }
     return drawHud();
   }
-  if (d.hit.rt) { D.ask = now; D.line = null; D.vx = D.vz = 0; snd.play('ok'); return drawHud(); }
+  if (d.hit.a) { D.ask = now; D.line = null; D.vx = D.vz = 0; snd.play('ok'); return drawHud(); }
   if (d.hit.pen) { D.phase = 'pen'; D.again = true; D.line = null; D.vx = D.vz = 0; D.note = ''; [D.x, D.z] = D.pts[D.pts.length - 1]; snd.play('back'); return drawHud(); } // back to the drawing. The paint stays
   if (d.hit.next || d.hit.prev) { D.theme = (D.theme + (d.hit.next ? 0 : LAST - 2)) % LAST + 1; D.line = null; snd.play('tick'); }
   if (d.hit.b) { if (D.paint.pop()) { D.grid = zoneGrid(D.paint); snd.play('pen'); } D.line = null; } // take back the last stroke
@@ -328,9 +328,9 @@ function gallery(dev) {
 function drawHud() {
   const p = players[artist], dev = p.dev, auto = D.phase === 'auto' || D.built, part = !gp ? '' : auto ? `Race ${gp.round + 1} of ${RACES}: ` : gp.draw > 1 ? `Track ${gp.drawn.length + 1} of ${gp.draw}: ` : '', c = COLORS[D.color].c, on = D.pts.length, more = gp && gp.drawn.length + 1 < gp.draw, note = now < D.noteT && D.note;
   const painting = D.phase === 'paint', tip = auto ? 'This track is a surprise. Get ready!' : !devs.has(dev) ? `Turn the controller back on, or press ${glyph('b')} on another one`
-    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'pen')} Back to drawing <s></s> ${btn(dev, 'rt')} ${more ? 'Done' : 'Race!'}` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing${gp && choices().length ? ` <s></s> ${btn(dev, 'lt')} Pick a saved track` : ''}` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
+    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'pen')} Back to drawing <s></s> ${btn(dev, 'a')} ${more ? 'Done' : 'Race!'}` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing${gp && choices().length ? ` <s></s> ${btn(dev, 'lt')} Pick a saved track` : ''}` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
   const box = THEMES.map((k, i) => i && i <= LAST ? `<div class="${i === D.theme ? 'on' : ''}" style="--k:${k.ground}"><i></i>${k.name}</div>` : '').join('');
-  html(auto ? `<div class="top mid">${part}Surprise track!</div><div class="tip">${tip}</div>` : `<div class="top"><div class="badge" style="--c:${c}">P${artist + 1}</div>${painting ? 'Paint!' : `${part}Draw your track!`}</div>${painting ? `<div class="box">${box}</div>` : `<div class="ink"><b style="background:${c}"></b></div>`}<div class="tip ${note ? 'loud' : ''}">${tip}</div>${D.ask ? `<div class="screen dim"><div class="panel"><h1>${more ? 'Done with your track?' : 'Start the race?'}</h1><p>${btn(dev, 'rt')} Yes <s></s> ${btn(dev, 'back')} Keep painting</p></div></div>` : ''}${D.pick ? gallery(dev) : ''}`);
+  html(auto ? `<div class="top mid">${part}Surprise track!</div><div class="tip">${tip}</div>` : `<div class="top"><div class="badge" style="--c:${c}">P${artist + 1}</div>${painting ? 'Paint!' : `${part}Draw your track!`}</div>${painting ? `<div class="box">${box}</div>` : `<div class="ink"><b style="background:${c}"></b></div>`}<div class="tip ${note ? 'loud' : ''}">${tip}</div>${D.ask ? `<div class="screen dim"><div class="panel"><h1>${more ? 'Done with your track?' : 'Start the race?'}</h1><p>${btn(dev, 'a')} Yes <s></s> ${btn(dev, 'back')} Keep painting</p></div></div>` : ''}${D.pick ? gallery(dev) : ''}`);
   const b = $('.ink b'); if (b) b.style.width = `${100 * clamp(1 - D.ink / MAX_INK, 0, 1)}%`;
 }
 const TX = x => SW / 2 + x * scale, TZ = z => SH / 2 + z * scale;

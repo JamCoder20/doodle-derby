@@ -40,7 +40,7 @@ function readPad(p) {
   }
   const sx = dz(ax(0)), sy = dz(ax(1)), f = v => v > 0.12 ? v : 0; lt = f(lt); rt = f(rt);
   return { x: dx || sx, y: dy || sy, steer: Math.max(-1, Math.min(1, dx || Math.sign(sx) * Math.abs(sx) ** 1.3)), a: b(L[0]), b: b(L[1]), drift: b(L[2]), pen: b(L[2]), top: b(L[3]), view: b(L[8]), start: b(L[9]),
-    gas: rt, brake: lt, paint: b(L[0]), rt: rt > 0.3, lt: lt > 0.3, lb, rb, prev: lb, next: !small && rb, look: b(L[3]), small, both: lb && rb, higher: small ? b(L[3]) : rb, lower: small ? b(L[2]) : lb, // on small controllers the bumpers are gas and brake, so a helicopter goes up and down with the top and left buttons
+    gas: rt, brake: lt, paint: rt > 0.3, lt: lt > 0.3, lb, rb, prev: lb, next: !small && rb, look: b(L[3]), small, both: lb && rb, higher: small ? b(L[3]) : rb, lower: small ? b(L[2]) : lb, // on small controllers the bumpers are gas and brake, so a helicopter goes up and down with the top and left buttons
     left: dx < 0 || sx < -0.5, right: dx > 0 || sx > 0.5, up: dy < 0 || sy < -0.5, down: dy > 0 || sy > 0.5 };
 }
 const KEYS = [
@@ -49,9 +49,9 @@ const KEYS = [
 ];
 function readKeys(k) {
   const h = c => down.has(c), l = h(k.l), r = h(k.r), u = h(k.u), d = h(k.d), f = h(k.f);
-  return { x: r - l, y: d - u, steer: r - l, a: h(k.a), b: h(k.b), start: h(k.s), view: h(k.s), gas: u ? 1 : 0, brake: d ? 1 : 0, drift: f, pen: h(k.pen), top: f, paint: f, rt: h(k.a), lt: h(k.prev), lb: d, rb: u, prev: h(k.prev), next: h(k.next), look: h(k.next), higher: h(k.next), lower: h(k.prev), orange: k.id === 'keys1' && h('KeyO'), fly: k.id === 'keys1' && h('KeyH'), secret: k.id === 'keys1' && h('KeyT'), left: l, right: r, up: u, down: d };
+  return { x: r - l, y: d - u, steer: r - l, a: h(k.a), b: h(k.b), start: h(k.s), view: h(k.s), gas: u ? 1 : 0, brake: d ? 1 : 0, drift: f, pen: h(k.pen), top: f, paint: f, lt: h(k.prev), lb: d, rb: u, prev: h(k.prev), next: h(k.next), look: h(k.next), higher: h(k.next), lower: h(k.prev), orange: k.id === 'keys1' && h('KeyO'), pink: k.id === 'keys1' && h('KeyM'), green: k.id === 'keys1' && h('KeyG'), fly: k.id === 'keys1' && h('KeyH'), secret: k.id === 'keys1' && h('KeyT'), left: l, right: r, up: u, down: d };
 }
-const BTN = ['a', 'b', 'drift', 'pen', 'top', 'start', 'view', 'paint', 'rt', 'lt', 'lb', 'rb', 'prev', 'next', 'left', 'right', 'up', 'down', 'orange', 'fly', 'secret'];
+const BTN = ['a', 'b', 'drift', 'pen', 'top', 'start', 'view', 'paint', 'lt', 'lb', 'rb', 'prev', 'next', 'left', 'right', 'up', 'down', 'orange', 'pink', 'green', 'fly', 'secret'];
 // Returns every device with its held state plus "hit": buttons pressed this frame.
 export function poll(now) {
   const out = new Map();
@@ -60,8 +60,10 @@ export function poll(now) {
   for (const [id, d] of out) {
     const was = prev.get(id) || {}; d.hit = {}; // browsers reveal a controller on its first press, so that press counts
     for (const n of BTN) d.hit[n] = d[n] && !was[n];
-    if (d.pad) { // the two secrets: the left trigger twice (minus twice without triggers), and both bumpers, then the right button
-      const click = d.small ? d.hit.view : d.hit.lt; d.hit.orange = click && now - (was.clicked ?? -1e9) < 500; d.clicked = d.hit.orange ? -1e9 : click ? now : was.clicked;
+    if (d.pad) { // the secrets: the left trigger (minus without triggers) twice, the left button twice, the left trigger with the left button held, and both bumpers, then the right button
+      const click = d.small ? d.hit.view : d.hit.lt; d.hit.green = click && d.drift; const again = t => now - (t ?? -1e9) < 500;
+      d.hit.orange = click && !d.drift && again(was.clicked); d.clicked = d.hit.orange || d.hit.green ? -1e9 : click ? now : was.clicked;
+      d.hit.pink = d.hit.drift && !d.hit.green && again(was.tapped); d.tapped = d.hit.pink || d.hit.green ? -1e9 : d.hit.drift ? now : was.tapped;
       d.held = d.both ? now : was.held; d.hit.fly = d.hit.b && now - (d.held ?? -1e9) < 1000;
     }
     // Holding a direction repeats in menus.

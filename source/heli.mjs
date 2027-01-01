@@ -1,4 +1,4 @@
-// The two secrets, the orange Corvette and the helicopter: node heli.mjs [theme]
+// The secret cars and the helicopter: node heli.mjs [theme]
 import { open } from './t.mjs'; let fail = 0; const ok = (m, c, x = '') => { if (!c) fail++; console.log(c ? 'ok  ' : 'FAIL', m, c ? '' : JSON.stringify(x)); };
 const theme = +process.argv[2] || 1, { b, p, errs, shot } = await open(1280, 720, '#test', theme !== 1), ev = (f, a) => p.evaluate(f, a), key = async (c, t = .05) => { await p.keyboard.down(c); await ev(t => run(t), t); await p.keyboard.up(c); await ev(() => run(.05)); };
 const who = () => ev(() => derby.s.players.map(q => [q.color, q.car, !!q.ready].join()));
@@ -11,7 +11,20 @@ if (theme === 1) {
   await ev(() => { run(1); tap(1, 6); tap(1, 6); }); ok('player 2 can take it over', (await who()).join('|') === '0,3,true|5,3,true', await who()); await key('KeyO'); ok('O goes to player 1 when nobody is on the keyboard', (await who()).join('|') === '5,3,true|0,3,true', await who());
   await key('KeyE'); await key('KeyO'); ok('O goes to the keyboard player', (await who())[2] === '5,3,true' && new Set((await who()).map(q => q[0])).size === 3, await who());
   await ev(() => { P[2] = P[3] = null; addPad(2, ''); P[2].id = '8BitDo Zero 2 (Vendor: 2dc8 Product: 3230)'; P[2].axes = [0, 0]; run(.1); tap(2, 1); }); const c0 = await who(); await ev(() => { run(1); tap(2, 6); tap(2, 6); }); ok('small controller: two bumper clicks only change the color', !(await who())[3].endsWith('true') && (await who())[3] !== c0[3], await who());
-  await ev(() => { run(1); tap(2, 10); tap(2, 10); }); ok('small controller: minus twice is the secret', (await who())[3] === '5,3,true', await who()); await p.reload();
+  await ev(() => { run(1); tap(2, 10); tap(2, 10); }); ok('small controller: minus twice is the secret', (await who())[3] === '5,3,true', await who()); 
+  // ---- The pink monster truck (left button twice) and the green Mustang (left trigger with the left button held)
+  await p.reload(); await ev(() => { addPad(0); addPad(1); run(.1); tap(0, 0); tap(1, 0); while (derby.s.players[1].color !== 6) tap(1, 5); tap(1, 0); run(1); }); const is = async (m, want) => ok(m, (await who()).join('|') === want, await who());
+  await ev(() => { tap(0, 2); run(.7); tap(0, 2); run(1); }); await is('two slow presses of X do nothing', '0,0,false|6,0,true');
+  await ev(() => { set(0, 2, 1); run(.9); set(0, 2, 0); run(1); tap(0, 6); tap(0, 2); tap(0, 6 + 1); run(1); }); await is('holding X, or the trigger and then X, does nothing', '0,0,false|6,0,true');
+  await ev(() => { tap(0, 2); tap(0, 2); }); await is('X twice: pink monster truck, ready; the other player gets the old color', '6,8,true|0,0,true'); await shot('secret-monster');
+  await ev(() => { run(1); set(1, 2, 1); run(.1); tap(1, 6); set(1, 2, 0); run(.05); }); await is('X held and the trigger: green Mustang, ready', '6,8,true|2,2,true'); await shot('secret-mustang');
+  await ev(() => { tap(1, 6); tap(1, 2); }); await is('right after it, one more trigger and one more X do nothing', '6,8,true|2,2,true');
+  await ev(() => { run(1); tap(0, 6); set(0, 2, 1); run(.05); tap(0, 6); }); await is('trigger, then X held and the trigger: Mustang, not Corvette', '2,2,true|6,2,true'); await ev(() => { tap(0, 6); set(0, 2, 0); run(1); }); await is('twice with X held: still the Mustang', '2,2,true|6,2,true');
+  await ev(() => { tap(0, 6); tap(0, 6); }); await is('the trigger twice is still the Corvette', '5,3,true|6,2,true'); await ev(() => { run(1); tap(1, 1); }); await is('B takes ready away again', '5,3,true|6,2,false');
+  await key('KeyM'); await is('M: monster truck', '6,8,true|5,2,false'); await key('KeyG'); await is('G: Mustang', '2,2,true|5,2,false');
+  await ev(() => { addPad(2, ''); P[2].id = '8BitDo Zero 2 (Vendor: 2dc8 Product: 3230)'; P[2].axes = [0, 0]; run(.1); tap(2, 1); run(1); tap(2, 4); tap(2, 4); }); await is('small controller: X twice', '2,2,true|5,2,false|6,8,true');
+  await ev(() => { run(1); set(2, 4, 1); run(.1); tap(2, 10); set(2, 4, 0); run(1); }); await is('small controller: X held and minus', '6,2,true|5,2,false|2,2,true');
+  await ev(() => { addPad(3); run(.1); tap(3, 2); tap(3, 2); }); ok('it also joins', (await who())[3] === '6,8,true' && new Set((await who()).map(q => q[0])).size === 4, await who()); await p.reload();
 }
 // ---- Helicopter. Player 1 has an ordinary controller, player 2 a small one without triggers.
 const L = [[0, -80], [-160, -80], [-165, 78], [-48, 78], [-44, -15], [44, -15], [48, 78], [165, 78], [160, -80], [40, -82]];
