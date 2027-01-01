@@ -1,6 +1,6 @@
 // Everything that makes a place look like a city, a jungle, a mine, a desert or a farm.
 import * as THREE from 'three';
-import { mat, col, part, join, box, ball, cyl, cone, H } from './shapes.js';
+import { dots, mat, col, part, join, box, ball, cyl, cone, H } from './shapes.js';
 import { PAGE, SCALE } from './track.js';
 import { coralRail } from './deep.js';
 import { WATER, SNOWY, snowman } from './biomes.js';
@@ -32,8 +32,10 @@ export function tile(t) {
   if (t === 5) { x.fillStyle = '#74bf4c'; for (let k = 0; k < 4; k++) x.fillRect(0, k * 64, 256, 32); x.strokeStyle = '#a5e06f'; x.lineWidth = 5; for (let i = 0; i < 22; i++) wrap(rnd() * 256, rnd() * 256, () => { x.beginPath(); x.moveTo(-6, -10); x.lineTo(0, 6); x.lineTo(6, -10); x.stroke(); }); }
   if (t === 6) { x.strokeStyle = '#6cc8f2'; x.lineWidth = 7; for (let k = 0; k < 4; k++) for (let m = 0; m < 2; m++) wrap(k % 2 * 64 + m * 128, 32 + k * 64, () => { x.beginPath(); x.arc(-16, 0, 16, 0.3, 2.84); x.moveTo(31, 5); x.arc(16, 0, 16, 0.3, 2.84); x.stroke(); }); }
   if (t === 7) for (let i = 0; i < 16; i++) { const s = 14 + rnd() * 20, a = rnd() * 0.6; x.fillStyle = i % 2 ? '#e2eefa' : '#ffffff'; wrap(rnd() * 256, rnd() * 256, () => { x.rotate(a); x.beginPath(); x.ellipse(0, 0, s, s * 0.3, 0, 0, 7); x.fill(); }); }
-  return tiles[t] = c;
+  dots(c); return tiles[t] = c;
 }
+
+export const mend = () => tiles.forEach(c => c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.dots), 256, 256), 0, 0)); // after a graphics crash, which wipes canvases
 
 // ---- Rails along the road, one unit long ------------------------------------
 export const railShapes = () => [

@@ -13,4 +13,6 @@ export function part(geo, color, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0]) {
 export const join = parts => { const g = mergeGeometries(parts); g.computeVertexNormals(); return g; };
 export const box = new THREE.BoxGeometry(1, 1, 1), ball = new THREE.IcosahedronGeometry(1, 1), cyl = new THREE.CylinderGeometry(1, 1, 1, 14), hex = new THREE.CylinderGeometry(1, 1, 1, 6), cone = new THREE.ConeGeometry(1, 1, 6), tor = new THREE.TorusGeometry(1, 0.3, 8, 18);
 export const H = Math.PI / 2;
-
+// A drawn canvas as a picture for the graphics card. The dots are copied out right away: a graphics crash wipes canvases, and then everything with a pattern would come back white.
+export const dots = c => c.dots ||= new Uint8Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer);
+export const stamp = c => { const t = new THREE.DataTexture(dots(c), c.width, c.height); t.colorSpace = THREE.SRGBColorSpace; t.flipY = true; t.generateMipmaps = true; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true; return t; };

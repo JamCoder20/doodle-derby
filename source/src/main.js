@@ -4,7 +4,7 @@ import { Race, TOP, YELLOW, GREEN, DRAFT, WIDER } from './race.js';
 import { CITIES, randomDrawing, tidy, saved, save, forget, store, setting, keepSetting } from './library.js';
 import { WT, wave } from './biomes.js';
 import { Zaps } from './jelly.js';
-import { THEMES, tile } from './themes.js';
+import { mend, THEMES, tile } from './themes.js';
 import { zoneGrid, themeAt, randomPaint, BRUSH, LAST, GW, GH, fillGaps } from './paint.js';
 import { COLORS, INK, ROAD, DESK, PAPER, DOT, UP, makeCar, makePad, buildWorld, tag } from './world.js';
 import { CARS } from './cars.js';
@@ -17,7 +17,7 @@ import { CODE, HIDDEN } from './secret.js';
 import { poll, rumble, status } from './input.js';
 import * as audio from './audio.js';
 
-const $ = s => document.querySelector(s), ui = $('#ui'), canvas = $('#gl'), sheet = $('#pad'), X = sheet.getContext('2d');
+const $ = s => document.querySelector(s), ui = $('#ui'), sheet = $('#pad'), X = sheet.getContext('2d');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), ease = t => t * t * (3 - 2 * t);
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
@@ -29,10 +29,19 @@ const btn = (dev, on) => KEYCAP[dev] ? `<kbd>${KEYCAP[dev][on]}</kbd>` : ({ lb: 
 const ord = n => ['1st', '2nd', '3rd'][n - 1] || n + 'th', ordHtml = n => `${n}<small>${ord(n).slice(-2)}</small>`;
 
 // ---- Renderer ---------------------------------------------------------------
-let R;
-try { R = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
+let R, canvas = $('#gl'), gone = 0, crashes = 0; // gone: the picture is lost right now. crashes: how often that happened
+const start = () => { R = new THREE.WebGLRenderer({ canvas, antialias: !crashes, powerPreference: 'high-performance' }); R.autoClear = false; R.setScissorTest(true); canvas.addEventListener('webglcontextlost', lose); };
+// The graphics driver can crash. Then the whole picture turns white, and the browser may refuse to bring it back: after a second crash for about two minutes.
+// So everything waits, the game asks for a new canvas until it gets one, and then goes on where it was. The new picture is lighter to draw, so that it doesn't happen again.
+function lose(e) { if (gone || e.target !== canvas) return; gone = ++crashes; snd.hum([]); canvas.style.visibility = 'hidden'; $('#gone').hidden = false; setTimeout(wake3d, 700, 1000); }
+function wake3d(wait) {
+  const old = canvas, was = R, shout = console.error; canvas = old.cloneNode(); console.error = () => {}; // three.js complains about each no
+  try { start(); if (R.getContext().isContextLost()) throw 0; } catch { canvas = old; R = was; return setTimeout(wake3d, wait, Math.min(wait * 1.5, 5000)); } finally { console.error = shout; }
+  old.replaceWith(canvas); forgetView(); mend(); try { was.dispose(); } catch { /* it is gone anyway */ }
+  gone = 0; quality = Math.max(0.5, quality * 0.7); judge = false; slow = 0; resize(); canvas.style.visibility = ''; $('#gone').hidden = true;
+}
+try { start(); }
 catch { ui.innerHTML = '<div class="oops">This game needs 3D graphics (WebGL), and this screen does not have them turned on.</div>'; throw new Error('WebGL is not available'); }
-R.autoClear = false; R.setScissorTest(true);
 let twice = false, quality = 1, slow = 0, pace = 0, first = 0, late = 0.024, judge = false, SW = 1, SH = 1, scale = 1, dpr = 1;
 function resize() {
   SW = innerWidth; SH = innerHeight; dpr = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(3.7e6 / (SW * SH)));
@@ -611,7 +620,7 @@ function aim(c, k, dt, rear, high = v => race.place(k, v).y) {
   c.position.set(k.x - Math.sin(a) * back, u.y, k.z - Math.cos(a) * back); const ah = k.done ? k.y : high(6); c.lookAt(k.x + Math.sin(a) * 6, ah * 0.6 + k.y * 0.4 + 1.6, k.z + Math.cos(a) * 6);
   const s = (now - (k.shake || -1e4)) / 350; if (s < 1 && !calm) c.position.y += 0.3 * Math.sin(s * 21) * (1 - s);
 }
-// Mud, cacti and splats are invisible to players in learning mode, and they see bigger speed arrows.
+// Mud, cacti and splats are invisible to players in learning mode (jellyfish are not), and they see bigger speed arrows.
 const traps = on => { for (const m of world.traps) m.visible = on; G.show?.splats(on); G.pads[0].visible = on; G.pads[1].visible = !on; };
 function drawRace() {
   traps(!G.humans.every(k => k.learn));
@@ -670,6 +679,7 @@ let last = 0;
 function frame(t, render = true) {
   const raw = (t - last) / 1000, dt = clamp(raw, 0, 0.05); last = t; now = t; devs = poll(now);
   for (const d of devs.values()) if (Object.values(d.hit).some(Boolean)) { snd.unlock(); break; }
+  if (gone) return; // nobody can see anything, so everything waits
   if (mode === 'join') joinStep(); else if (mode === 'menu') menuStep(); else if (mode === 'saved') savedStep(); else if (mode === 'settings') settingsStep(); else if (mode === 'rules') rulesStep(); else if (mode === 'draw') drawStep(dt); else raceStep(dt);
   snd.hush(mode === 'race' && !race.go); snd.hum(mode === 'race' && !paused && !G.intro ? G.humans.map(k => k.done ? null : clamp(Math.abs(k.v) / TOP, 0, 1.4)) : []);
   if (!render) return;
@@ -677,7 +687,7 @@ function frame(t, render = true) {
   if (twice) { twice = false; return; } // looking through a portal takes longer for a moment, which says nothing about the computer
   if (mode === 'draw' || raw >= 0.3) return; // if the computer can't keep up, draw a slightly softer picture
   pace += (raw - pace) * 0.04; slow = raw > late ? slow + 1 : Math.max(0, slow - 1); if (slow <= 90) return; slow = 0;
-  if (quality > 0.5) { if (quality === 1) first = pace; quality *= 0.82; judge = quality <= 0.5; resize(); }
+  if (quality > 0.5 || crashes) { if (quality <= 0.5) return; if (quality === 1) first = pace; quality *= 0.82; judge = quality <= 0.5; resize(); }
   else if (judge) { judge = false; if (pace > first * 0.92) { quality = 1; late = pace * 1.25; resize(); } } // softer did not help, so the screen itself is this slow (many 4K TVs show 30 pictures a second): back to sharp
 }
 window.derby = { frame, ray(a, d, far, list) { const r = new THREE.Raycaster(a, d, 1, far); return r.intersectObjects(list, false).length; }, get s() { return { mode, world, devs, info: R.info.render, gp, saved: saved(), players, race, paused, artist, D, G, track, sel, quality, mem: R.info.memory }; } };

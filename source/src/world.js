@@ -1,6 +1,6 @@
 // The cars and the world, all built from simple shapes.
 import * as THREE from 'three';
-import { mat, matD, col, part, join, box, ball, cyl, H } from './shapes.js';
+import { stamp, mat, matD, col, part, join, box, ball, cyl, H } from './shapes.js';
 import { hazards } from './hazards.js';
 import { Jellies } from './jelly.js';
 import { mudGeo, lump, cactus, THEMES, tile, scatter, railShapes, Props, archGeo, frameGeo, colGeo } from './themes.js';
@@ -25,7 +25,7 @@ const shadowG = new THREE.CircleGeometry(1, 18).rotateX(-H), shadowM = new THREE
 function taper(w, h, l, tw, tl, shift = 0) { const g = box.clone(), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const top = p.getY(i) > 0; p.setXYZ(i, p.getX(i) * (top ? tw : w), p.getY(i) * h, p.getZ(i) * (top ? tl : l) + (top ? shift : 0)); } return g; }
 const bodies = [], tags = [];
 export function tag(n) {
-  if (!tags[n]) { const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'); x.scale(4, 4); x.fillStyle = '#fff'; x.beginPath(); x.arc(64, 64, 63, 0, 7); x.fill(); x.fillStyle = INK; x.font = '900 104px "Arial Black",Arial,sans-serif'; x.textAlign = 'center'; x.fillText(n, 64, 101); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; tags[n] = new THREE.MeshBasicMaterial({ map: t, transparent: true }); }
+  if (!tags[n]) { const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'); x.scale(4, 4); x.fillStyle = '#fff'; x.beginPath(); x.arc(64, 64, 63, 0, 7); x.fill(); x.fillStyle = INK; x.font = '900 104px "Arial Black",Arial,sans-serif'; x.textAlign = 'center'; x.fillText(n, 64, 101); const t = stamp(c); t.anisotropy = 16; tags[n] = new THREE.MeshBasicMaterial({ map: t, transparent: true }); }
   return tags[n];
 }
 export function makeCar(ci, number, style = 'racer') {
@@ -181,7 +181,7 @@ export function buildWorld(track) {
   const used = [1, 2, 3, 4, 5, 6, 7].filter(t => zone.includes(t));
   for (const t of used) {
     if (t === 6) { scatter(t, zone, gapOk, clearView, rnd, scene, null); continue; }
-    const mask = blur(fine, t); const tex = new THREE.CanvasTexture(tile(t)); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(PX / 8, PZ / 8); tex.anisotropy = 4;
+    const mask = blur(fine, t); const tex = stamp(tile(t)); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(PX / 8, PZ / 8); tex.anisotropy = 4;
     const m = new THREE.Mesh(patch(zone, t, R), new THREE.MeshLambertMaterial({ map: tex, alphaMap: mask, alphaTest: 0.35 })); m.position.y = 0.035 + t * 0.002; m.userData.own = [mask, tex, m.material]; scene.add(m);
     scatter(t, zone, t === 7 ? (x, z, m) => gapOk(x, z, m) && !frost.some((v, i) => v && (P.x[i] - x) ** 2 + (P.z[i] - z) ** 2 < (21 + m) ** 2) : gapOk, clearView, rnd, scene, R && (t === 3 ? R.top : (x, z) => { const y = R.land(x, z); return R.top(x, z) > y ? NaN : y; }));
   }
@@ -193,7 +193,7 @@ export function buildWorld(track) {
     muds.forEach((h, k) => { for (let i = 0; i < 12; i++) { const a = i * 0.524 + h.a, q = h.r * (0.95 + (i % 3) * 0.07), p = P.at(h.s + Math.sin(a) * q, h.d + Math.cos(a) * q), z = 0.26 + (i * 5 % 4) * 0.07; m.setMatrixAt(k * 12 + i, M.compose(V.set(p.x, p.y + UP, p.z), Q.setFromAxisAngle(Y, a), S.set(z, z * 1.1, z))); } });
   }
   if (spikes.length) { const m = group(cactus, spikes.length); spikes.forEach((h, k) => m.setMatrixAt(k, M.compose(V.set(h.x, h.y + UP - (h.y > 0.05 ? 0.15 : 0), h.z), Q.setFromAxisAngle(Y, h.a), S.set(0.72, 0.72, 0.72)))); }
-  const shocks = danger.filter(h => h.kind === 'jelly'), jelly = shocks.length ? new Jellies(shocks) : null; if (jelly) { scene.add(jelly.group); traps.push(jelly.group); }
+  const shocks = danger.filter(h => h.kind === 'jelly'), jelly = shocks.length ? new Jellies(shocks) : null; if (jelly) { scene.add(jelly.group); }
   const props = new Props(P, look, zone, rnd, gapOk, top); scene.add(props.group);
   // Start banner held up by two poles
   const st = P.at(3), arch = new THREE.Group(), w = P.wallAt(3) + 0.2;

@@ -1,6 +1,6 @@
 // How the mystery boxes and abilities look. The rules are in items.js.
 import * as THREE from 'three';
-import { mat, part, join, box, cyl, cone, tor, H } from './shapes.js';
+import { stamp, mat, part, join, box, cyl, cone, tor, H } from './shapes.js';
 import { COLORS, INK, ROAD, UP } from './world.js';
 import { Rings } from './portal.js';
 import { bomb } from './helilook.js';
@@ -8,7 +8,7 @@ import { ROLL, GUN, SUPER, STUN, SHIELD, GROW, PUFF, POUR } from './items.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), sm = (a, b, t) => { t = clamp((t - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const V = new THREE.Vector3(), S = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), M = new THREE.Matrix4();
 const once = f => { const made = new Map(); return (...a) => { const k = a.join(); if (!made.has(k)) made.set(k, f(...a)); return made.get(k); }; }; // each picture and shape is made only once
-const paint = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
+const paint = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d')); const t = stamp(c); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
 const RAINBOW = ['#f23a4c', '#ff7a1f', '#ffc21a', '#1fb95c', '#2b7bff', '#8d52f0'], darker = c => '#' + new THREE.Color(c).multiplyScalar(0.62).getHexString();
 
 // ---- Pictures for the corner of the screen ----------------------------------

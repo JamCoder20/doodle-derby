@@ -177,7 +177,7 @@ export class Race {
       }
       if ((inp || (this.hard && !k.done)) && this.go) this.tow(k, dt); else k.draft = 0;
       k.y = T.at(k.prog).y; // cars always stay on the road
-      if (this.go && !k.learn) this.shock(k);
+      if (this.go) this.shock(k);
       // Facing backwards for a while: set the car down facing the right way.
       if (inp && this.go && Math.abs(wrap(k.a - road)) > 1.9 && k.v > -1) {
         if ((k.wrong += dt) > 2.5) { k.wrong = 0; k.a = k.m = road; k.drift = 0; k.v = 0; const p = this.place(k, 0); k.x = p.x; k.z = p.z; this.locate(k); this.emit('rescue', k); }
