@@ -40,9 +40,9 @@ function track(R, k, o, dt) {
   k.vx = Math.sin(k.m) * k.v; k.vz = Math.cos(k.m) * k.v; k.a = k.m = a + turn * dt; k.steer += (clamp(-turn / TURN, -1, 1) - k.steer) * Math.min(1, dt * 8); // the nose follows the car, also while it drops back a little
   k.v = k.vx * Math.sin(k.a) + k.vz * Math.cos(k.a);
 }
-// The other two tricks: the next ability everyone gets is smoke, and the last two cars grow.
+// The other two tricks: the next ability everyone else gets is smoke, and the last two cars grow.
 function tricks(R, k, inp) {
-  if (inp?.cloud) { for (const o of R.karts) if (o.next) o.next = 'smoke'; else o.due = true; R.emit('cloud', k); }
+  if (inp?.cloud) { for (const o of R.karts) if (o === k) continue; else if (o.next) o.next = 'smoke'; else o.due = true; R.emit('cloud', k); }
   if (inp?.giant) { const last = R.karts.filter(o => !o.done && !o.heli).sort((a, b) => a.prog - b.prog).slice(0, 2); for (const o of last) { o.big = GROW; R.emit('use', o, { what: 'grow' }); } if (last.length) R.emit('giant', k); }
 }
 // Steers like a car, twice as fast, and goes up and down. It follows gentle ground, but buildings, mountains and bridges are in its way until it is high enough.

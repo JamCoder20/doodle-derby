@@ -96,7 +96,7 @@ export class Items {
   // A shield lasts ten seconds, or until it takes one hit. The car drives on as if nothing happened.
   block(k) { k.shield = 0; k.safe = 1.5; this.race.emit('block', k); return false; }
   // Takes away what a car is holding, or is about to hold.
-  lose(k) { if (k.item || k.next || k.gun) this.race.emit('lost', k, { what: k.gun ? 'gun' : k.item || k.next }); k.item = k.next = null; k.armed = k.gun = 0; k.want = k.pair = false; }
+  lose(k) { if (k.item || k.next || k.gun) this.race.emit('lost', k, { what: k.gun ? 'gun' : k.item || k.next }); k.item = k.next = null; k.armed = k.gun = k.jam = 0; k.want = k.pair = false; }
   // A big car drives over another one: it is flat and slow for a moment and loses its ability.
   squash(k, o) { if (o.safe > 0 || o.auto > 0 || o.big > 0 || o.done) return false; if (o.shield) return this.block(o); this.lose(o); Object.assign(o, { flat: FLAT, safe: FLAT + 1.5, boost: 0, drift: 0, charge: 0 }); this.race.emit('flat', o, { by: k }); return true; }
   // Smoke pours out behind a car for a while, and every puff hangs over the road for a few seconds.
@@ -104,7 +104,7 @@ export class Items {
     const R = this.race, k = c.k; c.t += dt; for (const p of c.puffs) p.t += dt; c.puffs = c.puffs.filter(p => p.t < PUFF); const last = c.last;
     if (c.t < POUR && !k.done) { const wall = R.path.wallAt(k.prog - 3), w = wall * 0.7, m = clamp(k.d, w - wall, wall - w), p = R.place(k, -3, m); if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 3.4) c.puffs.push(c.last = { x: p.x, y: p.y, z: p.z, tx: p.tx, tz: p.tz, w, t: 0, d: k.d - m }); }
     for (const o of R.karts) if (o !== k && !o.done && !o.heli && !(o.smoky && c.past.has(o)) && c.puffs.some(p => { const x = o.x - p.x, z = o.z - p.z; return p.t > 0.12 && p.t < PUFF - 0.6 && Math.abs(o.y - p.y) < 3 && Math.abs(x * p.tx + z * p.tz) < 3.2 && Math.abs(z * p.tx - x * p.tz) < p.w; })) {
-      o.smoky = true; if (c.past.has(o)) continue; c.past.add(o); if (o.auto > 0) continue; if (o.shield) this.block(o); else { o.jam = JAM; o.want = false; R.emit('jam', o); } // nobody can use an ability for a while. Each cloud does this only once to each car
+      o.smoky = true; if (c.past.has(o)) continue; const safe = o.shield > 0 || o.auto > 0; if (!safe && !o.item && !o.next) continue; c.past.add(o); if (o.auto > 0) continue; if (safe) this.block(o); else { o.jam = JAM; o.want = false; R.emit('jam', o); } // what a car has with it in the smoke is locked for a while, also when it was picked up in there. Each cloud does this only once to each car
     }
     return c.t < POUR || c.puffs.length > 0;
   }
@@ -145,7 +145,7 @@ export class Items {
     for (const b of this.boxes) {
       if (b.off > 0) { b.off = Math.max(0, b.off - dt); continue; }
       const k = live.find(k => Math.abs(k.y - b.y) < 2.5 && (k.x - b.x) ** 2 + (k.z - b.z) ** 2 < 5); if (!k) continue;
-      b.off = 1.5; R.emit('pop', k, { box: b }); if (!k.item && !k.next) { k.next = this.prize(k); k.roll = ROLL; }
+      b.off = 1.5; R.emit('pop', k, { box: b }); if (!k.item && !k.next) { k.next = this.prize(k); k.roll = ROLL; k.jam = 0; } // only what was in the smoke is locked, not what comes after
     }
     this.splats = this.splats.filter(p => (p.t += dt) < 14);
     for (const k of R.karts) k.smoky = false; this.smokes = this.smokes.filter(c => this.smoke(c, dt));
