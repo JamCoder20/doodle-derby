@@ -4,13 +4,13 @@ import { mat, col, part, join, box, ball, cyl, H } from './shapes.js';
 const NIGHT = '#2c3558', TYRE = '#23263a', PALE = '#e9ecf6', CHROME = '#c4cadb', LAMP = '#fff6c9', TAIL = '#ff2d3f', SUN = '#ffc21a';
 const rcyl = new THREE.CylinderGeometry(1, 1, 1, 24);
 function taper(w, h, l, tw, tl, shift = 0) { const g = box.clone(), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const top = p.getY(i) > 0; p.setXYZ(i, p.getX(i) * (top ? tw : w), p.getY(i) * h, p.getZ(i) * (top ? tl : l) + (top ? shift : 0)); } return g; }
-const B = (c, p, s, r) => part(box, c, p, s, r), T = (c, p, ...d) => part(taper(...d), c, p), two = f => [-1, 1].flatMap(f);
+export const B = (c, p, s, r) => part(box, c, p, s, r), T = (c, p, ...d) => part(taper(...d), c, p), two = f => [-1, 1].flatMap(f);
 // A straight tube between two points.
-const tube = (c, a, b, r) => { const A = new THREE.Vector3(...a), D = new THREE.Vector3(...b).sub(A), l = D.length(), g = new THREE.CylinderGeometry(r, r, l, 7); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), D.normalize())); return part(g, c, A.addScaledVector(D, l / 2).toArray()); };
+export const tube = (c, a, b, r) => { const A = new THREE.Vector3(...a), D = new THREE.Vector3(...b).sub(A), l = D.length(), g = new THREE.CylinderGeometry(r, r, l, 7); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), D.normalize())); return part(g, c, A.addScaledVector(D, l / 2).toArray()); };
 const flat = pts => { const g = new THREE.BufferGeometry(), v = []; for (const [a, b, d] of pts) v.push(...a, ...b, ...d, ...a, ...d, ...b); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); return g; };
 const lamps = (x, y, z, r = 0.2) => two(m => [part(cyl, LAMP, [m * x, y, z], [r, 0.12, r], [H, 0, 0])]);
 const tails = (x, y, z, w = 0.4, h = 0.18) => two(m => [B(TAIL, [m * x, y, z], [w, h, 0.1])]);
-const driver = (y, z, s = 0.4) => [part(ball, '#fff', [0, y, z], [s, s, s]), B(NIGHT, [0, y + 0.03, z + s * 0.62], [s * 1.35, s * 0.55, s * 0.7])];
+export const driver = (y, z, s = 0.4) => [part(ball, '#fff', [0, y, z], [s, s, s]), B(NIGHT, [0, y + 0.03, z + s * 0.62], [s * 1.35, s * 0.55, s * 0.7])];
 const W = (fx, fz, fr, fw, rx = fx, rz = -fz, rr = fr, rw = fw) => [[fx, fz, fr, fw], [-fx, fz, fr, fw], [rx, rz, rr, rw], [-rx, rz, rr, rw]];
 // num = [x, y, z, size, lean]: lean 0 lies flat on the roof, 90 degrees faces straight back.
 export const MODELS = {
@@ -40,7 +40,7 @@ export const MODELS = {
 // ---- Sports cars, after real ones. Long smooth bodies are lofted through cross sections.
 const quad = (a, b, d, e) => [[a, b, d], [a, d, e]];
 // Each station: [z, bottom y, widest y, top y, half width at bottom, widest, top]
-const loft = (k, st) => { const ring = ([z, a, m, t, wa, wm, wt]) => [[-wa, a, z], [wa, a, z], [wm, m, z], [wt, t, z], [-wt, t, z], [-wm, m, z]], R = st.map(ring), f = []; for (let i = 1; i < R.length; i++) for (let j = 0; j < 6; j++) { const n = (j + 1) % 6; f.push(...quad(R[i - 1][j], R[i - 1][n], R[i][n], R[i][j])); } for (const q of [R[0], R[R.length - 1]]) for (let j = 1; j < 5; j++) f.push([q[0], q[j], q[j + 1]]); return part(flat(f), k); };
+export const loft = (k, st) => { const ring = ([z, a, m, t, wa, wm, wt]) => [[-wa, a, z], [wa, a, z], [wm, m, z], [wt, t, z], [-wt, t, z], [-wm, m, z]], R = st.map(ring), f = []; for (let i = 1; i < R.length; i++) for (let j = 0; j < 6; j++) { const n = (j + 1) % 6; f.push(...quad(R[i - 1][j], R[i - 1][n], R[i][n], R[i][j])); } for (const q of [R[0], R[R.length - 1]]) for (let j = 1; j < 5; j++) f.push([q[0], q[j], q[j + 1]]); return part(flat(f), k); };
 // Glass box with a roof, pillars and solid side panels. f, ft = windshield bottom and top; rt, r = rear glass top and bottom.
 const cab = (c, { f, ft, rt, r, yb, yt, wb, wt, wr = wb, yr = yb, panels = [], roof = c }) => {
   const p = (m, z, y, o = 0) => { const k = (y - yb) / (yt - yb), w = z < rt && wr !== wb ? wb + (wr - wb) * (rt - z) / (rt - r) : wb; return [m * (w + (wt - w) * k + o), y, z]; }, L = m => [p(m, f, yb), p(m, ft, yt), p(m, rt, yt), [m * wr, yr, r]], [a, b, d, e] = L(-1), [A, D, F, G] = L(1);

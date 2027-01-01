@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mat, part, join, box, cyl, cone, tor, H } from './shapes.js';
 import { COLORS, INK, ROAD, UP } from './world.js';
 import { Rings } from './portal.js';
+import { bomb } from './helilook.js';
 import { ROLL, GUN, SUPER, STUN, SHIELD, GROW, PUFF, POUR } from './items.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), sm = (a, b, t) => { t = clamp((t - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const V = new THREE.Vector3(), S = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), M = new THREE.Matrix4();
@@ -80,12 +81,12 @@ class Ribbon { // a flat strip that follows a list of points
 export class Show {
   constructor(group, race, cars, bit, dust) {
     Object.assign(this, { dust, group, race, cars, bit, I: race.items, bangs: [], rings: new Set(), live: new Map(), per: cars.map(() => ({ trail: [] })) });
-    this.boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(2, 2, 2), boxMat(), this.I.boxes.length); this.boxes.frustumCulled = false; group.add(this.boxes);
+    this.boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(2, 2, 2), boxMat(), Math.max(1, this.I.boxes.length)); this.boxes.count = this.I.boxes.length; this.boxes.frustumCulled = false; group.add(this.boxes);
     this.shots = new THREE.InstancedMesh(shotG(), new THREE.MeshBasicMaterial(), 120); this.shots.frustumCulled = false; this.shots.setColorAt(0, new THREE.Color('#fff')); this.shots.count = 0; group.add(this.shots);
   }
   mesh(g, m = mat, parent = this.group) { const q = new THREE.Mesh(g, m); parent.add(q); return q; }
   color(k) { return COLORS[k.color].c; }
-  bang(e) { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: bang(), transparent: true, depthWrite: false })); m.position.set(e.x, e.y, e.z); m.renderOrder = 9; this.group.add(m); this.bangs.push({ m, t: 0, size: e.small ? 3.5 : 6.5, o: e.o }); for (let n = 0; n < (e.small ? 6 : 18); n++) this.bit(e.x, e.y, e.z, ['#fff', '#ffc21a', '#ff7a1f'][n % 3], 0.3, 0.7, 7, 13); }
+  bang(e) { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: bang(), transparent: true, depthWrite: false })); m.position.set(e.x, e.y, e.z); m.renderOrder = 9; this.group.add(m); this.bangs.push({ m, t: 0, size: e.size || (e.small ? 3.5 : 6.5), o: e.o }); for (let n = 0; n < (e.small ? 6 : 18); n++) this.bit(e.x, e.y, e.z, ['#fff', '#ffc21a', '#ff7a1f'][n % 3], 0.3, 0.7, 7, 13); }
   pop(b) { for (let n = 0; n < 16; n++) this.bit(b.x, b.y + 1.7, b.z, RAINBOW[n % 6], 0.26, 0.6, 5, 9); }
   block(k) { for (let n = 0; n < 26; n++) this.bit(k.x + Math.random() * 3 - 1.5, k.y + 0.5 + Math.random() * 1.6, k.z + Math.random() * 3 - 1.5, n % 2 ? '#fff' : this.color(k), 0.24, 0.6, 5, 10); }
   // Makes something the first time it is seen, moves it every frame, and removes it when the rules let go of it.
@@ -99,6 +100,7 @@ export class Show {
     this.each(I.rockets, r => { const m = this.mesh(rocketG(r.gold ? '#ffc21a' : this.color(r.k), r.gold)); m.rotation.order = 'YXZ'; m.scale.setScalar(r.gold ? 1.3 : 0.85); return { m }; }, (r, v) => {
       if (r.vx === undefined) return; const l = Math.hypot(r.vx, r.vy, r.vz) || 1, q = 1.7 * v.m.scale.x / l; v.m.position.set(r.x, r.y, r.z); v.m.rotation.set(-Math.atan2(r.vy, Math.hypot(r.vx, r.vz)), Math.atan2(r.vx, r.vz), 0);
       if (dt) for (let i = 0; i < 3; i++) bit(r.x - r.vx * (q + i / 3), r.y - r.vy * (q + i / 3), r.z - r.vz * (q + i / 3), i ? '#fff' : '#ffa21c', i ? 0.19 : 0.3, i ? 0.45 : 0.2, 0.6, 1); });
+    this.each(race.bombs, () => ({ m: this.group.add(bomb()).children.at(-1) }), (b, v) => { v.m.position.set(b.x, b.y, b.z); v.m.rotation.set(b.t * 2.2, b.t * 3, 0); if (dt) bit(b.x, b.y + 1.5, b.z, '#ffc21a', 0.3, 0.35, 2, 2); });
     this.each(I.smokes, c => ({ m: this.group.add(new THREE.Group()).children.at(-1), puffs: new Map(), end() { for (const q of this.puffs.values()) for (const p of q) p.m.material.dispose(); } }), (c, v) => this.fumes(c, v, dt));
     this.each(I.portals, p => { const r = new Rings(p, group, [crayonG(this.color(p.k)), mat], bit); return { r, fade: k => r.close(k), drop: () => { r.drop(); this.rings.delete(r); }, new: this.rings.add(r) }; }, (p, v) => v.r.step(dt));
     for (const [c, v] of this.live) if (v.seen !== now) { if (v.fade) { if ((v.gone = (v.gone || 0) + dt) < 0.8) { v.fade(1 - v.gone / 0.8); continue; } v.drop(); } else { v.m.removeFromParent(); v.end?.(); } this.live.delete(c); }

@@ -2,13 +2,18 @@ import * as THREE from 'three';
 import { SCALE, PAGE, PEN, HALF, WALL, MAX_INK, MIN_LEN, buildTrack, closeLine, lengthOf, resample } from './track.js';
 import { Race, TOP, YELLOW, GREEN, DRAFT, WIDER } from './race.js';
 import { CITIES, randomDrawing, tidy, saved, save, forget, store, setting, keepSetting } from './library.js';
+import { WT, wave } from './biomes.js';
+import { Zaps } from './jelly.js';
 import { THEMES, tile } from './themes.js';
-import { zoneGrid, themeAt, randomPaint, BRUSH, GW, GH, fillGaps } from './paint.js';
-import { COLORS, INK, ROAD, DESK, PAPER, DOT, UP, makeCar, makePad, buildWorld } from './world.js';
+import { zoneGrid, themeAt, randomPaint, BRUSH, LAST, GW, GH, fillGaps } from './paint.js';
+import { COLORS, INK, ROAD, DESK, PAPER, DOT, UP, makeCar, makePad, buildWorld, tag } from './world.js';
 import { CARS } from './cars.js';
 import { Show, slot, lostSlot, picture } from './abilities.js';
 import { lookThrough, putBack, forget as forgetView } from './portal.js';
-import { KINDS, across } from './items.js';
+import { KINDS, across, STUN } from './items.js';
+import { below, BLAST } from './heli.js';
+import { helicopter, shade } from './helilook.js';
+import { CODE, HIDDEN } from './secret.js';
 import { poll, rumble, status } from './input.js';
 import * as audio from './audio.js';
 
@@ -19,8 +24,8 @@ const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // ---- Button pictures --------------------------------------------------------
 const glyph = (on, big = '') => `<svg class="glyph ${big}" viewBox="0 0 100 100">${[['t', 50, 20], ['l', 20, 50], ['r', 80, 50], ['b', 50, 80]].map(([k, x, y]) => `<circle cx="${x}" cy="${y}" r="16" fill="${on === k ? '#ffc21a' : '#fff'}" stroke="${INK}" stroke-width="7"/>`).join('')}</svg>`;
 const STICK = `<svg class="glyph" viewBox="0 0 100 100"><path d="M4 50l18-16v32zM96 50 78 34v32z" fill="#fff" stroke="${INK}" stroke-width="6" stroke-linejoin="round"/><circle cx="50" cy="50" r="22" fill="#ffc21a" stroke="${INK}" stroke-width="7"/></svg>`;
-const KEYCAP = { keys1: { a: 'Enter', back: 'Backspace', go: '↑', steer: '← →', lb: '↓', rb: '↑', drift: 'Space', top: 'Space', pen: '/', paint: 'Space', prev: ',', next: '.', view: 'Esc', move: 'Arrow keys' }, keys2: { a: 'E', back: 'X', go: 'W', steer: 'A D', lb: 'S', rb: 'W', drift: 'Shift', top: 'Shift', pen: 'Z', paint: 'Shift', prev: 'Q', next: 'R', view: 'P', move: 'W A S D' } };
-const btn = (dev, on) => KEYCAP[dev] ? `<kbd>${KEYCAP[dev][on]}</kbd>` : ({ lb: 'L', rb: 'R', prev: 'L', next: 'R' })[on] ? `<kbd class="bump">${{ lb: 'LB', rb: 'RB', prev: 'LB', next: 'RB' }[on]}</kbd>` : on === 'go' || on === 'paint' ? '<kbd class="trig">RT</kbd>' : on === 'view' ? '<kbd class="view1">−</kbd>' : on === 'steer' || on === 'move' ? STICK : glyph(on === 'back' ? 'r' : on === 'drift' || on === 'pen' ? 'l' : on === 'top' ? 't' : 'b');
+const KEYCAP = { keys1: { a: 'Enter', back: 'Backspace', go: '↑', steer: '← →', lb: '↓', rb: '↑', drift: 'Space', top: 'Space', pen: '/', paint: 'Space', rt: 'Enter', lt: ',', prev: ',', next: '.', view: 'Esc', move: 'Arrow keys' }, keys2: { a: 'E', back: 'X', go: 'W', steer: 'A D', lb: 'S', rb: 'W', drift: 'Shift', top: 'Shift', pen: 'Z', paint: 'Shift', rt: 'E', lt: 'Q', prev: 'Q', next: 'R', view: 'P', move: 'W A S D' } };
+const btn = (dev, on) => KEYCAP[dev] ? `<kbd>${KEYCAP[dev][on]}</kbd>` : ({ lb: 'L', rb: 'R', prev: 'L', next: 'R' })[on] ? `<kbd class="bump">${{ lb: 'LB', rb: 'RB', prev: 'LB', next: 'RB' }[on]}</kbd>` : on === 'go' || on === 'rt' ? '<kbd class="trig">RT</kbd>' : on === 'lt' ? '<kbd class="trig">LT</kbd>' : on === 'view' ? '<kbd class="view1">−</kbd>' : on === 'steer' || on === 'move' ? STICK : glyph(on === 'back' ? 'r' : on === 'drift' || on === 'pen' ? 'l' : on === 'top' ? 't' : 'b');
 const ord = n => ['1st', '2nd', '3rd'][n - 1] || n + 'th', ordHtml = n => `${n}<small>${ord(n).slice(-2)}</small>`;
 
 // ---- Renderer ---------------------------------------------------------------
@@ -41,7 +46,7 @@ const stage = new THREE.Scene(), stageCam = new THREE.PerspectiveCamera(30, 1, 0
 stage.add(new THREE.HemisphereLight('#fff', '#ffe3c2', 2.4)); { const l = new THREE.DirectionalLight('#fff', 2); l.position.set(3, 6, 5); stage.add(l); }
 
 // ---- State ------------------------------------------------------------------
-let abilities = setting('abilities', 'on') !== 'off', cpus = setting('cars', 'on') !== 'off', hard = setting('drivers', 'normal') === 'hard', gp = null, page = 0, sure = -1, mode = 'join', players = [], artist = 0, D = null, track = null, world = null, race = null, G = null, paused = null, now = 0, since = 0, devs = new Map(), sel = 0, demo = null, lastHtml = '';
+let abilities = setting('abilities', 'on') !== 'off', cpus = setting('cars', 'on') !== 'off', hard = setting('drivers', 'normal') === 'hard', gp = null, page = 0, sure = -1, mode = 'join', players = [], artist = 0, D = null, track = null, world = null, race = null, G = null, paused = null, now = 0, since = 0, devs = new Map(), sel = 0, demo = null, lastHtml = '', order = null; // order: how the race before ended, for the next starting grid
 const setMode = m => { mode = m; since = now; sheet.hidden = m !== 'draw'; lastHtml = ''; };
 const html = h => { if (h !== lastHtml) ui.innerHTML = lastHtml = h; };
 const cam = new THREE.PerspectiveCamera(50, 1, 0.5, 2600);
@@ -54,9 +59,18 @@ const free = (from, step, me) => { for (let i = 0, c = from; i < 8; i++, c = (c 
 const shown = {}, show = (c, s) => shown[c + '/' + s] ||= (k => { k.visible = false; stage.add(k); return k; })(makeCar(c, 0, CARS[s][0]));
 const LOGO = `<div class="logo">Doodle Derby<svg viewBox="0 0 600 60" preserveAspectRatio="none"><path d="M12 34C90 4 150 58 240 32S400 8 470 34s90 10 118-8" fill="none" stroke="#f23a4c" stroke-width="27" stroke-linecap="round"/><path d="M12 34C90 4 150 58 240 32S400 8 470 34s90 10 118-8" fill="none" stroke="${ROAD}" stroke-width="19" stroke-linecap="round"/><path d="M12 34C90 4 150 58 240 32S400 8 470 34s90 10 118-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-dasharray="14 12"/></svg></div>`;
 const STAR = `<svg class="star" viewBox="0 0 100 100"><path d="M50 8l13 27 30 4-22 21 6 30-27-15-27 15 6-30L7 39l30-4z" fill="#fff" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/></svg>`; // learning mode is on
+// Secrets on the keyboard go to whoever plays on it, or else to player 1.
+const typist = () => players.find(p => KEYCAP[p.dev]) || players[0];
+const ORANGE = COLORS.findIndex(c => c.name === 'Orange'), VETTE = CARS.findIndex(c => c[0] === 'stingray');
+// A secret: the orange Corvette, ready to go. Anyone else in orange gets the color that this player had.
+function corvette(p, dev) {
+  if (!p) { if (players.length > 3) return; players.push(p = { dev, color: free(players.length, 1), car: 0, wins: 0, learn: false }); }
+  const other = players.find(q => q !== p && q.color === ORANGE); if (other) other.color = p.color;
+  Object.assign(p, { color: ORANGE, car: VETTE, ready: true }); snd.play('rev');
+}
 function joinStep() {
   for (const [id, d] of devs) {
-    const p = players.find(q => q.dev === id);
+    const p = players.find(q => q.dev === id); if (d.hit.orange) { corvette(d.pad ? p : typist(), id); continue; }
     if (!p) { if (d.hit.a && players.length < 4) { players.push({ dev: id, color: free(players.length, 1), car: 0, wins: 0, learn: false }); snd.play('ok'); } continue; }
     if (d.hit.b) { if (p.ready) p.ready = false; else players = players.filter(q => q !== p); snd.play('back'); continue; }
     if (!p.ready && (d.hit.left || d.hit.right)) { p.car = (p.car + (d.hit.right ? 1 : CARS.length - 1)) % CARS.length; snd.play('tick'); }
@@ -95,7 +109,7 @@ function drawJoin(t) {
   });
   flyover(t);
 }
-function toJoin() { players.forEach(p => { p.ready = false; }); endRace(); D = null; gp = null; setMode('join'); }
+function toJoin() { order = null; players.forEach(p => { p.ready = false; }); endRace(); D = null; gp = null; setMode('join'); }
 
 // ---- Menus ------------------------------------------------------------------
 const list = (items, cls = '') => `<div class="menu ${cls}">${items.map((t, i) => `<div class="${i === sel ? 'sel' : ''}">${t}</div>`).join('')}</div>`;
@@ -110,7 +124,7 @@ function choose(count, only = players, bar) {
   }
   return -1;
 }
-function toMenu() { endRace(); D = null; gp = null; sel = 0; setMode('menu'); }
+function toMenu() { order = null; endRace(); D = null; gp = null; sel = 0; setMode('menu'); }
 function menuStep() {
   if (!someoneHere()) return toJoin();
   html(`<div class="screen">${LOGO}<div class="panel">${list([`Grand Prix<small>4 races for points</small>`, `Quick race<small>Draw one track</small>`, `Saved tracks<small>${saved().length || 'None yet'}</small>`, 'Settings', 'Change players'], 'wide')}</div></div>`);
@@ -137,19 +151,28 @@ const thumb = t => { const d = 'M' + t.pts.map(q => q.join(' ')).join('L') + 'Z'
 const plain = t => t.replace(/[<>&"]/g, '');
 // Builds the road of a saved track again. Returns null if it can't be driven.
 function revive(t) { const b = buildTrack(t.pts); return b.error ? null : Object.assign(b, { name: t.name, color: t.color, pts: t.pts, paint: t.paint || [], saved: true }); }
+const pics = L => L.slice(page * 6, page * 6 + 6).map((t, i) => `<div class="pic ${page * 6 + i === sel ? 'on' : ''}">${thumb(t)}${plain(t.name)}</div>`).join(''), step3 = (h, n) => { const go = (h.right ? 1 : 0) - (h.left ? 1 : 0) + ((h.down ? 1 : 0) - (h.up ? 1 : 0)) * 3; if (!go || sel + go < 0 || sel + go >= n) return false; sel += go; snd.play('tick'); return true; };
+// Puts the hidden tracks in the saved ones when the code goes in with the left trigger held. Ones that are already there are not added again.
+let typing = [];
+function hidden(d) {
+  if (!d.lt) typing = []; else for (const n of ['up', 'down', 'left', 'right']) if (d.hit[n]) typing = [...typing, n].slice(-CODE.length);
+  if (typing.join() !== CODE.join() && ![...devs.values()].some(q => q.hit.secret)) return false;
+  typing = []; const has = t => saved().some(o => JSON.stringify(o.pts) === JSON.stringify(t.pts)); for (const t of [...HIDDEN].reverse()) if (!has(t)) save({ ...t });
+  sel = 0; sure = -1; snd.play(HIDDEN.every(has) ? 'green' : 'back'); return true;
+}
 function savedStep() {
-  if (!someoneHere()) return toJoin();
+  if (!someoneHere()) return toJoin(); hidden(devs.get(lead().dev));
   const L = saved(), n = L.length; sel = clamp(sel, 0, Math.max(0, n - 1));
   for (const p of [lead()]) {
     const h = devs.get(p.dev)?.hit; if (!h) continue;
     if (h.b) { snd.play('back'); if (sure >= 0) { sure = -1; continue; } return toMenu(); }
     if (!n) { if (h.a) return toMenu(); continue; }
-    const go = (h.right ? 1 : 0) - (h.left ? 1 : 0) + ((h.down ? 1 : 0) - (h.up ? 1 : 0)) * 3; if (go && sel + go >= 0 && sel + go < n) { sel += go; sure = -1; snd.play('tick'); }
+    if (step3(h, n)) sure = -1;
     if (h.top) { snd.play('back'); if (sure === sel) { forget(sel); sure = -1; return; } sure = sel; }
     else if (h.a) { const b = revive(L[sel]); if (!b) { snd.play('back'); continue; } snd.play('ok'); track = b; return startRace(true); }
   }
   page = Math.floor(sel / 6); const dev = lead().dev;
-  const cards = L.slice(page * 6, page * 6 + 6).map((t, i) => `<div class="pic ${page * 6 + i === sel ? 'on' : ''}">${thumb(t)}${plain(t.name)}</div>`).join('');
+  const cards = pics(L);
   html(`<div class="screen"><div class="panel gallery"><h1>Saved tracks</h1>${n ? `<div class="pics">${cards}</div>` : '<p class="none">Nothing here yet. After a race, pick "Save this track".</p>'}<p>${sure >= 0 ? `Throw it away? ${btn(dev, 'top')} Yes <s></s> ${btn(dev, 'back')} No` : n ? `${btn(dev, 'a')} Race <s></s> ${btn(dev, 'top')} Throw away <s></s> ${btn(dev, 'back')} Back${n > 6 ? ` <s></s> Page ${page + 1} of ${Math.ceil(n / 6)}` : ''}` : `${btn(dev, 'back')} Back`}</p></div></div>`);
 }
 
@@ -167,7 +190,7 @@ function rulesStep() {
   if (!someoneHere()) return toJoin();
   const n = saved().length, room = GRID - players.length, on = cpus && rules.cars, m = abilities ? rules.mode : 'off', c = COLORS[lead().color].c, dev = lead().dev;
   const rows = ['tracks', 'cars', 'abilities', ...(custom() ? ['kinds'] : []), 'start'], row = rows[sel];
-  const tracks = !rules.saved ? ['draw new ones', players.length < RACES ? `Everyone draws one, then ${n ? 'mostly saved' : 'surprise'} tracks` : 'Everyone draws one'] : ['random saved ones', n >= RACES ? `Picked from your ${n} saved tracks` : n ? `You have ${n} saved, so you draw ${RACES - n}` : `None saved yet, so you draw all ${RACES}`];
+  const tracks = !rules.saved ? ['draw new ones', players.length < RACES ? `Everyone draws${n ? ' or picks' : ''} one, then ${n ? 'mostly saved' : 'surprise'} tracks` : `Everyone draws${n ? ' or picks' : ''} one`] : ['random saved ones', n >= RACES ? `Picked from your ${n} saved tracks` : n ? `You have ${n} saved, so you draw ${RACES - n}` : `None saved yet, so you draw all ${RACES}`];
   const cars = [on ? 'on' : 'off', !cpus ? 'Turned off in Settings' : on ? `${room} of them join the race` : 'Only players race'];
   const boxes = { all: 'Every ability can turn up', custom: row === 'kinds' ? `${CALLED[KINDS[rules.at]]}: ${rules.kinds.includes(KINDS[rules.at]) ? 'on' : 'off'}` : rules.kinds.length ? `${rules.kinds.length} of ${KINDS.length} picked` : 'None picked, so no mystery boxes', none: 'Just racing, no mystery boxes', off: 'Turned off in Settings' }[m];
   const icons = `<div class="kinds">${KINDS.map((k, i) => `<i class="${rules.kinds.includes(k) ? '' : 'no'} ${row === 'kinds' && i === rules.at ? 'at' : ''}">${picture(k, c)}</i>`).join('')}</div>`;
@@ -190,7 +213,7 @@ function rulesStep() {
 function startGP() {
   const rest = COLORS.map((_, i) => i).filter(i => !players.some(p => p.color === i)).sort(() => Math.random() - 0.5).slice(0, cpus && rules.cars ? GRID - players.length : 0);
   gp = { round: 0, cpus: rest, rides: rest.map(ride), score: {}, drawn: [], kept: [], names: [], draw: players.length, kinds: rules.mode === 'all' || (rules.mode === 'custom' && rules.kinds.length > 0 && rules.kinds) }; [...rest, ...players.map(p => p.color)].forEach(c => { gp.score[c] = 0; });
-  const pile = saved().map(t => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map(q => q[1]), old = () => { while (pile.length) { const t = pile.pop(), b = revive(t); if (b) { gp.names.push(t.name); return b; } } return null; };
+  order = null; const pile = saved().map(t => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map(q => q[1]), old = () => { while (pile.length) { const t = pile.pop(), b = revive(t); if (b) { gp.names.push(t.name); return b; } } return null; }; gp.old = old;
   if (rules.saved) {
     while (gp.kept.length < RACES) { const t = old(); if (!t) break; gp.kept.push(t); }
     gp.draw = RACES - gp.kept.length;
@@ -227,7 +250,8 @@ function drawStep(dt) {
     if (!devs.has(players[artist].dev)) return drawHud();
   }
   const d = devs.get(players[artist].dev), P = D.pts;
-  if (D.phase === 'paint') return paintStep(d, dt);
+  if (D.phase === 'paint') return paintStep(d, dt); if (D.pick) return pickStep(d);
+  if (gp && d.hit.lt) { if (choices().length) { D.pick = true; sel = 0; D.vx = D.vz = 0; snd.play('ok'); } else { tell(saved().length ? 'All your saved tracks are in already' : 'No saved tracks yet'); snd.play('back'); } return drawHud(); }
   if (d.b && P.length) { // hold to rub out
     let n = 240 * dt; while (n > 0 && P.length) { const q = P.pop(), o = P[P.length - 1]; D.x = q[0]; D.z = q[1]; if (o) n -= Math.hypot(q[0] - o[0], q[1] - o[1]); }
     D.ink = lengthOf(P); D.vx = D.vz = 0; if (now > D.penT) { snd.play('pen'); D.penT = now + 90; }
@@ -243,6 +267,17 @@ function drawStep(dt) {
   else if (d.hit.a) { tell('Keep going! Make it bigger first'); snd.play('back'); }
   drawHud();
 }
+// In a Grand Prix, a saved track can take the place of a drawing. Each one can be picked once.
+const choices = () => saved().filter(t => !gp.drawn.some(b => b.saved && b.name === t.name));
+function pickStep(d) {
+  if (hidden(d)) return drawHud(); const L = choices(), h = d.hit; if (h.b) { D.pick = false; snd.play('back'); return drawHud(); } step3(h, L.length);
+  if (h.a) {
+    const t = L[sel], b = revive(t); if (!b) { snd.play('back'); return drawHud(); }
+    const twin = gp.kept.findIndex(k => k?.name === t.name); if (twin >= 0) { gp.names.push(t.name); gp.kept[twin] = gp.old(); } // it was going to turn up later, so something else does
+    snd.play('ok'); gp.names.push(t.name); gp.drawn.push(b); return nextDrawing();
+  }
+  drawHud();
+}
 function glide(d, dt, speed, edge) { // the pen glides a little, so even arrow keys make curves
   const l = Math.hypot(d.x, d.y), m = l > 1 ? 1 / l : 1, k = 1 - Math.exp(-8 * dt);
   D.vx += (d.x * m * speed - D.vx) * k; D.vz += (d.y * m * speed - D.vz) * k; D.x = clamp(D.x + D.vx * dt, -edge.x, edge.x); D.z = clamp(D.z + D.vz * dt, -edge.z, edge.z);
@@ -255,12 +290,12 @@ function dab(t, q, x, z) { const n = q.length; zoneGrid([[t, n ? [q[n - 2], q[n 
 const r1 = v => Math.round(v * 10) / 10;
 function paintStep(d, dt) {
   if (D.ask) { // "Start the race?" The short wait keeps a double press from answering it
-    if (now - D.ask > 250) { if (d.hit.b) { D.ask = 0; snd.play('back'); } else if (d.hit.a) { track.paint = D.paint; snd.play('ok'); if (!gp) return startRace(true); gp.drawn.push(track); return nextDrawing(); } }
+    if (now - D.ask > 250) { if (d.hit.b) { D.ask = 0; snd.play('back'); } else if (d.hit.rt) { track.paint = D.paint; snd.play('ok'); if (!gp) return startRace(true); gp.drawn.push(track); return nextDrawing(); } }
     return drawHud();
   }
-  if (d.hit.a) { D.ask = now; D.line = null; D.vx = D.vz = 0; snd.play('ok'); return drawHud(); }
+  if (d.hit.rt) { D.ask = now; D.line = null; D.vx = D.vz = 0; snd.play('ok'); return drawHud(); }
   if (d.hit.pen) { D.phase = 'pen'; D.again = true; D.line = null; D.vx = D.vz = 0; D.note = ''; [D.x, D.z] = D.pts[D.pts.length - 1]; snd.play('back'); return drawHud(); } // back to the drawing. The paint stays
-  if (d.hit.next || d.hit.prev) { D.theme = (D.theme + (d.hit.next ? 0 : 3)) % 5 + 1; D.line = null; snd.play('tick'); }
+  if (d.hit.next || d.hit.prev) { D.theme = (D.theme + (d.hit.next ? 0 : LAST - 2)) % LAST + 1; D.line = null; snd.play('tick'); }
   if (d.hit.b) { if (D.paint.pop()) { D.grid = zoneGrid(D.paint); snd.play('pen'); } D.line = null; } // take back the last stroke
   glide(d, dt, 125, PAGE);
   if (d.hit.paint || (d.paint && !D.line && D.paint.length && (d.hit.next || d.hit.prev))) { D.line = []; D.paint.push([D.theme, D.line]); dab(D.theme, D.line, r1(D.x), r1(D.z)); snd.play('ok'); }
@@ -286,12 +321,16 @@ function finishDrawing(built) {
 }
 const pickOne = a => a[Math.random() * a.length | 0];
 const trackName = () => { const n = pickOne(CITIES.filter(c => !gp?.names.includes(c))); gp?.names.push(n); return n; }; // never the same city twice in one Grand Prix
+function gallery(dev) {
+  const L = choices(), n = L.length; page = Math.floor(sel / 6);
+  return `<div class="screen dim"><div class="panel gallery"><h1>Pick a saved track</h1><div class="pics">${pics(L)}</div><p>${btn(dev, 'a')} Pick <s></s> ${btn(dev, 'back')} Draw instead${n > 6 ? ` <s></s> Page ${page + 1} of ${Math.ceil(n / 6)}` : ''}</p></div></div>`;
+}
 function drawHud() {
   const p = players[artist], dev = p.dev, auto = D.phase === 'auto' || D.built, part = !gp ? '' : auto ? `Race ${gp.round + 1} of ${RACES}: ` : gp.draw > 1 ? `Track ${gp.drawn.length + 1} of ${gp.draw}: ` : '', c = COLORS[D.color].c, on = D.pts.length, more = gp && gp.drawn.length + 1 < gp.draw, note = now < D.noteT && D.note;
   const painting = D.phase === 'paint', tip = auto ? 'This track is a surprise. Get ready!' : !devs.has(dev) ? `Turn the controller back on, or press ${glyph('b')} on another one`
-    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'pen')} Back to drawing <s></s> ${btn(dev, 'a')} ${more ? 'Done' : 'Race!'}` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
-  const box = THEMES.map((k, i) => i ? `<div class="${i === D.theme ? 'on' : ''}" style="--k:${k.ground}"><i></i>${k.name}</div>` : '').join('');
-  html(auto ? `<div class="top mid">${part}Surprise track!</div><div class="tip">${tip}</div>` : `<div class="top"><div class="badge" style="--c:${c}">P${artist + 1}</div>${painting ? 'Paint your world!' : `${part}Draw your track!`}</div>${painting ? `<div class="box">${box}</div>` : `<div class="ink"><b style="background:${c}"></b></div>`}<div class="tip ${note ? 'loud' : ''}">${tip}</div>${D.ask ? `<div class="screen dim"><div class="panel"><h1>${more ? 'Done with your track?' : 'Start the race?'}</h1><p>${btn(dev, 'a')} Yes <s></s> ${btn(dev, 'back')} Keep painting</p></div></div>` : ''}`);
+    : painting ? `${btn(dev, 'paint')} Hold to paint <s></s> ${btn(dev, 'prev')}${btn(dev, 'next')} Theme <s></s> ${btn(dev, 'back')} Undo <s></s> ${btn(dev, 'pen')} Back to drawing <s></s> ${btn(dev, 'rt')} ${more ? 'Done' : 'Race!'}` : note || (!on ? `${btn(dev, 'move')} Move <s></s> ${btn(dev, 'a')} Start drawing${gp && choices().length ? ` <s></s> ${btn(dev, 'lt')} Pick a saved track` : ''}` : D.ink > MIN_LEN * 0.5 ? `${btn(dev, 'move')} Back to the start <s></s> ${btn(dev, 'a')} Finish for me <s></s> ${btn(dev, 'back')} Rub out` : `${btn(dev, 'move')} Draw a big loop. Cross your line to make a bridge! <s></s> ${btn(dev, 'back')} Rub out`);
+  const box = THEMES.map((k, i) => i && i <= LAST ? `<div class="${i === D.theme ? 'on' : ''}" style="--k:${k.ground}"><i></i>${k.name}</div>` : '').join('');
+  html(auto ? `<div class="top mid">${part}Surprise track!</div><div class="tip">${tip}</div>` : `<div class="top"><div class="badge" style="--c:${c}">P${artist + 1}</div>${painting ? 'Paint!' : `${part}Draw your track!`}</div>${painting ? `<div class="box">${box}</div>` : `<div class="ink"><b style="background:${c}"></b></div>`}<div class="tip ${note ? 'loud' : ''}">${tip}</div>${D.ask ? `<div class="screen dim"><div class="panel"><h1>${more ? 'Done with your track?' : 'Start the race?'}</h1><p>${btn(dev, 'rt')} Yes <s></s> ${btn(dev, 'back')} Keep painting</p></div></div>` : ''}${D.pick ? gallery(dev) : ''}`);
   const b = $('.ink b'); if (b) b.style.width = `${100 * clamp(1 - D.ink / MAX_INK, 0, 1)}%`;
 }
 const TX = x => SW / 2 + x * scale, TZ = z => SH / 2 + z * scale;
@@ -337,19 +376,20 @@ const LAYOUT = { 1: [[0, 0, 1, 1]], 2: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]], 3: [[
 const SKID = new THREE.PlaneGeometry(0.42, 1).rotateX(-Math.PI / 2), SKIDM = new THREE.MeshBasicMaterial({ color: '#1d2138', transparent: true, opacity: 0.55, depthWrite: false }), SPARK = k => k.charge >= GREEN ? '#2fe06f' : k.charge >= YELLOW ? '#ffd21a' : THEMES[world.look[k.i]].dust;
 const TOPCAM = new THREE.PerspectiveCamera();
 function endRace() { if (G) { world.scene.remove(G.group); G.show?.dispose(); G.group.traverse(o => o.geometry?.dispose()); G.fx.dispose(); G.skid.dispose(); forgetView(); } G = null; race = null; paused = null; lastHtml = ''; ui.innerHTML = ''; }
+// The starting grid. In the first race the players are at the back, player 1 last of all. After that everyone starts where they finished the race before.
+const grid = racers => order ? racers.sort((a, b) => order.findIndex(o => o.color === a.color) - order.findIndex(o => o.color === b.color)) : racers;
 function startRace(fresh) {
   endRace();
   if (fresh) { world?.dispose(); world = buildWorld(track); }
-  const rest = gp ? gp.cpus : COLORS.map((_, i) => i).filter(i => !players.some(p => p.color === i)).sort(() => Math.random() - 0.5);
-  // Computer cars fill the grid and line up in front, so there is always someone to chase.
-  race = new Race(track, [...rest.slice(0, cpus ? GRID - players.length : 0).map((c, i) => ({ color: c, car: gp ? gp.rides[i] : ride(), human: false })), ...players.map((p, i) => ({ color: p.color, car: p.car, human: true, player: i, learn: p.learn }))], Math.random, world.danger, abilities && (gp ? gp.kinds : true), hard);
+  const rest = gp ? gp.cpus : order ? order.filter(o => !o.human).map(o => o.color) : COLORS.map((_, i) => i).filter(i => !players.some(p => p.color === i)).sort(() => Math.random() - 0.5);
+  race = new Race(track, grid([...rest.slice(0, cpus ? GRID - players.length : 0).map((c, i) => ({ color: c, car: gp ? gp.rides[i] : order?.find(o => o.color === c)?.car ?? ride(), human: false })), ...players.map((p, i) => ({ color: p.color, car: p.car, human: true, player: i, learn: p.learn })).reverse()]), Math.random, world.danger, abilities && (gp ? gp.kinds : true), hard); race.ground = (x, z) => tallest(x, z, world.top(x, z));
   const group = new THREE.Group(); world.scene.add(group);
   const cars = race.karts.map(k => { const m = makeCar(k.color, k.human ? k.player + 1 : 0, CARS[k.car][0]); group.add(m); return m; }); const pads = [1, WIDER].map(size => { const g = new THREE.Group(); race.pads.forEach(p => g.add(makePad(track.path, p, size))); group.add(g); return g; });
   const fx = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 400); fx.frustumCulled = false; fx.count = 0; fx.setColorAt(0, new THREE.Color('#fff')); group.add(fx);
   const skid = new THREE.InstancedMesh(SKID, SKIDM, 500); skid.frustumCulled = false; skid.count = 0; skid.renderOrder = 3; group.add(skid);
-  const humans = race.karts.filter(k => k.human);
-  G = { group, cars, pads, fx, skid, skidN: 0, bits: [], humans, count: 3.9, intro: fresh ? 2.9 : 0, cams: humans.map(k => { const c = new THREE.PerspectiveCamera(60, 1, 0.3, 2600); c.userData = { a: k.a, y: k.y + 5, fov: 0 }; return c; }) };
-  if (race.items) G.show = new Show(group, race, cars, bit, k => THEMES[world.look[k.i]].dust);
+  const humans = race.karts.filter(k => k.human).sort((a, b) => a.player - b.player);
+  G = { group, cars, pads, fx, skid, skidN: 0, bits: [], wakes: [], humans, count: 3.9, intro: fresh ? 2.9 : 0, cams: humans.map(k => { const c = new THREE.PerspectiveCamera(60, 1, 0.3, 2600); c.userData = { a: k.a, y: k.y + 5, fov: 0 }; return c; }) };
+  G.show = new Show(group, race, cars, bit, k => THEMES[world.look[k.i]].dust);
   setMode('race'); G.cams.forEach((c, i) => { for (let n = 0; n < 60; n++) aim(c, humans[i], 0.05); }); syncCars(0);
   if (fresh) { snd.play('turbo'); ui.innerHTML = `<div class="title"><h1>${plain(track.name)}</h1><p>${track.laps} ${track.laps > 1 ? 'laps' : 'lap'}${track.bridges ? `, ${track.bridges} ${track.bridges > 1 ? 'bridges' : 'bridge'}` : ''}</p></div><div id="over"></div>`; } else raceHud();
 }
@@ -361,7 +401,7 @@ function raceHud() {
   m.style.cssText = `width:${wide}rem;height:${wide * 280 / 480}rem;` + { 1: 'right:2.6rem;bottom:2.4rem', 2: 'right:2.6rem;bottom:51.5%', 3: 'left:75%;top:75%;transform:translate(-50%,-50%)', 4: 'left:50%;top:50%;transform:translate(-50%,-50%)' }[n];
   const x0 = Math.min(...P.x), x1 = Math.max(...P.x), z0 = Math.min(...P.z), z1 = Math.max(...P.z), s = Math.min(430 / (x1 - x0), 230 / (z1 - z0));
   G.map = { c: m.getContext('2d'), f: (x, z) => [240 + (x - (x0 + x1) / 2) * s, 140 + (z - (z0 + z1) / 2) * s], line: new Path2D() }; P.x.forEach((x, i) => { if (i % 2 === 0) G.map.line.lineTo(...G.map.f(x, P.z[i])); }); G.map.line.closePath();
-  G.map.spots = [1, 2, 3, 4, 5].map(c => { const q = new Path2D(); P.x.forEach((x, i) => { if (world.look[i] === c) { q.moveTo(...G.map.f(x, P.z[i])); const j = (i + 1) % P.N; q.lineTo(...G.map.f(P.x[j], P.z[j])); } }); return q; });
+  G.map.spots = [1, 2, 3, 4, 5, 6, 7].map(c => { const q = new Path2D(); P.x.forEach((x, i) => { if (world.look[i] === c) { q.moveTo(...G.map.f(x, P.z[i])); const j = (i + 1) % P.N; q.lineTo(...G.map.f(P.x[j], P.z[j])); } }); return q; });
 }
 const bit = (x, y, z, c, s = 0.3, life = 0.6, vy = 3, spread = 4) => { if (G.bits.length < 400) G.bits.push({ x, y, z, vx: (Math.random() - 0.5) * spread, vy: vy * (0.5 + Math.random()), vz: (Math.random() - 0.5) * spread, c: new THREE.Color(c), s, t: life, l: life }); };
 const RAIN = COLORS.map(c => c.c);
@@ -394,7 +434,14 @@ function handleEvents() {
     if (e.type === 'warn' && me) snd.play('warn');
     if (e.type === 'hit') { G.show.bang(e); if (me && e.hurt) snd.play('bang'); }
     if (e.type === 'block') { G.show.block(k); if (me) { snd.play('block'); rumble(devOf(me), 0.5, 200); } }
-    if (e.type === 'stun' && me) { snd.play('bang'); rumble(devOf(me), 0.9, 350); }
+    if (e.type === 'zap') for (let n = 0; n < 26; n++) bit(k.x, k.y + 1.2, k.z, ['#ffe600', '#ffffff', '#19d3ff'][n % 3], 0.24, 0.5, 9, 9);
+    if (e.type === 'stun' && me) { snd.play(e.why === 'zap' ? 'zap' : 'bang'); rumble(devOf(me), 0.9, 350); }
+    if (e.type === 'takeoff' || e.type === 'land') { for (let n = 0; n < 30; n++) bit(k.x, k.y + 1, k.z, n % 3 ? '#fff' : COLORS[k.color].c, 0.45, 0.7, 5, 16); if (me) { snd.play(e.type === 'land' ? 'rev' : 'lift'); rumble(devOf(me), 0.5, 250); } }
+    if (e.type === 'takeoff' && me) { const u = G.cams[i].userData; u.trail = u.way = null; }
+    if (e.type === 'land' && k.human) { const c = G.cams[G.humans.indexOf(k)]; Object.assign(c.userData, { a: k.a, y: k.y + 5, up: 0 }); for (let n = 0; n < 60; n++) aim(c, k, 0.05); } // the camera goes straight to the new place
+    if (e.type === 'brush' && me && now > (G.brushT || 0)) { G.brushT = now + 500; snd.play('skid'); rumble(devOf(me), 0.15, 80); }
+    if (e.type === 'drop' && me) snd.play('drop');
+    if (e.type === 'boom') { G.show.bang({ ...e, size: BLAST * 1.7 }); for (let n = 0; n < 50; n++) bit(e.x, e.y, e.z, ['#fff', '#ffc21a', '#ff7a1f', '#5d606c'][n % 4], 0.8, 0.9, 12, 34); if (k.human) { snd.play('boom'); rumble(devOf(k), e.hurt ? 0.9 : 0.4, 300); } }
     if (e.type === 'over') G.endAt = now + 2600;
   }
   race.events = [];
@@ -432,29 +479,76 @@ function raceStep(dt) {
     for (const k of G.humans) { const g = (devOf(k)?.gas || 0) > 0.3; if (g && !k.held && a === 2 && !k.launch) { k.launch = true; snd.play('spark'); rumble(devOf(k), 0.3, 120); } k.held = g; }
     if (a <= 0) { race.go = true; snd.play('go'); G.humans.forEach((k, i) => { say(i, 'Go!', 900); if (k.launch) race.launch(k); }); }
   }
-  const inputs = race.karts.map(k => { const d = k.human && devOf(k); return d ? { steer: d.steer, gas: d.gas, brake: d.brake, drift: d.drift, use: d.hit.a } : null; });
-  const n = Math.max(1, Math.ceil(dt * 60 - 0.01)); for (let i = 0; i < n; i++) { race.step(dt / n, inputs); for (const q of inputs) if (q) q.use = false; }
+  const typed = [...devs.values()].some(d => !d.pad && d.hit.fly) && typist();
+  const inputs = race.karts.map(k => { const d = k.human && devOf(k); return d ? { steer: d.steer, gas: d.gas, brake: d.brake, drift: d.drift, use: d.hit.a, fly: (d.pad && d.hit.fly) || typed === players[k.player] || (k.heli && d.hit.b), lift: d.higher - d.lower } : null; });
+  const n = Math.max(1, Math.ceil(dt * 60 - 0.01)); for (let i = 0; i < n; i++) { race.step(dt / n, inputs); for (const q of inputs) if (q) q.use = q.fly = false; }
   handleEvents();
   G.humans.forEach((k, i) => {
-    const d = devOf(k); k.idle = race.go && !k.done && d && !d.gas && Math.abs(k.v) < 2 ? (k.idle || 0) + dt : 0; // remind anyone sitting still which button makes them go
+    const d = devOf(k); k.idle = race.go && !k.done && !k.heli && d && !d.gas && Math.abs(k.v) < 2 ? (k.idle || 0) + dt : 0; // remind anyone sitting still which button makes them go
     if (k.idle > 2) { k.idle = -2; say(i, `Hold ${btn(players[k.player].dev, 'go')}`, 1800); }
-    chase(G.cams[i], k, dt, !!d?.look && !k.done);
+    chase(G.cams[i], k, dt, !!d?.look && !k.done && !(k.heli && (d.higher || d.lower)));
   });
+  if (now > (G.chopT || 0) && G.humans.some(k => k.heli)) { G.chopT = now + 105; snd.play('chop'); }
   if (now > (G.skidT || 0) && G.humans.some(k => k.drift && !k.done)) { G.skidT = now + 95; snd.play('skid'); }
   for (const k of world.props.update(dt, race.karts, now)) if (k.human && !k.done && now > (G.knockT || 0)) { G.knockT = now + 120; snd.play('knock'); }
   syncCars(dt); hud(); drawMap(); if (G.endAt && now > G.endAt) results();
 }
 const QE = new THREE.Euler(), QQ = new THREE.Quaternion(), QM = new THREE.Matrix4(), QV = new THREE.Vector3(), QS = new THREE.Vector3();
+// Cars turn into boats where the road is water, and a dome closes over them before they dive.
+const WAKE = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), WAKEM = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.8, depthWrite: false }), FRESH = new THREE.Color('#ffffff'), FADED = new THREE.Color('#1a92d6'), TC = new THREE.Color(), rough = n => (Math.random() - 0.5) * n;
+function splash(k, n, y) { for (let i = 0; i < n; i++) bit(k.x + rough(3), y, k.z + rough(3), i % 3 ? '#fff' : '#9fe0fa', 0.5, 0.9, 9, 11); if (k.human && !k.done) snd.play('splash'); }
+function afloat(k, m, dt) {
+  if (!world.look.includes(6)) return; const u = m.userData, b = u.boat, P = track.path, wet = world.look[k.i] === 6;
+  if (k.boat !== undefined && k.boat !== wet) { k.turned = now; if (wet) splash(k, 46, k.y + 0.3); } if (k.boat !== wet) { b.visible = wet; u.sh.visible = !wet; for (const o of u.dry) o.visible = !wet; } k.boat = wet;
+  const e = (now - (k.turned ?? -1e5)) / 450; u.tilt.scale.setScalar((wet ? 0.88 : 1) * (e < 1 ? 1 + 0.35 * Math.sin(e * Math.PI) * (1 - e) : 1)); if (!wet) { k.dived = false; return; }
+  const low = P.at(k.prog).y, dived = low < -1, c = P.calm[k.i], fx = Math.sin(k.a), fz = Math.cos(k.a), at = (a, s) => wave(k.x + fx * a + fz * s, k.z + fz * a - fx * s) * c, y = at(0, 0); m.position.y += y + 0.05;
+  b.rotation.set(-(at(2, 0) - at(-2, 0)) / 4 - 0.09 * clamp(k.v / 30, 0, 1) - (k.boost > 0 ? 0.08 : 0), 0, (at(0, 1) - at(0, -1)) * 0.4 + (k.drift ? k.drift * 0.24 : k.steer * 0.13), 'YXZ');
+  k.dome = clamp((k.dome || 0) + (low < -0.15 || P.at(k.prog + 14).y < -1 ? 3.5 : -3.5) * (dt || 0), 0, 1); u.dome.visible = k.dome > 0; u.dome.scale.setScalar(Math.max(0.01, k.dome * (1 + 0.3 * Math.sin(k.dome * Math.PI)))); u.dome.position.z = -0.1 - 1.2 * (1 - k.dome);
+  if (!!k.dived !== dived) splash(k, 50, 0.1); k.dived = dived; if (!dt || Math.abs(k.v) < 4) return;
+  if (dived) { // bubbles that rise
+    for (let n = 0; n < 2; n++) if (Math.random() < 0.8 && G.bits.length < 400) { const l = 0.9 + Math.random() * 0.8; G.bits.push({ x: k.x - fx * 2.7 + rough(1.2), y: k.y + 0.4 + Math.random() * 0.5, z: k.z - fz * 2.7 + rough(1.2), vx: rough(1.5), vz: rough(1.5), vy: 1.5 + Math.random() * 2, g: -2, c: new THREE.Color(Math.random() < 0.5 ? '#ffffff' : '#a8ecff'), s: 0.18 + Math.random() * 0.24, t: l, l }); } return;
+  }
+  if (world.look[(k.i - 3 + P.N) % P.N] !== 6) return;
+  if ((k.trod = (k.trod || 0) + Math.abs(k.v) * dt) > 1.1) { k.trod = 0; for (const s of [-1, 1]) G.wakes.push({ x: k.x - fx * 1.9 + fz * s * 0.9, z: k.z - fz * 1.9 - fx * s * 0.9, y: k.y, c, a: k.m + s * 0.3, vx: fz * s * 2.4, vz: -fx * s * 2.4, t: 0, w: 0.5, l: 2, L: 1.5 }); G.wakes.push({ x: k.x - fx * 2.6, z: k.z - fz * 2.6, y: k.y, c, a: k.m, vx: 0, vz: 0, t: 0, w: 1.3, l: 1.5, L: 0.8 }); }
+  for (const s of [-1, 1]) if (Math.random() < 0.6) bit(k.x + fx * 0.9 + fz * s * 1.1, k.y + y + 0.2, k.z + fz * 0.9 - fx * s * 1.1, '#fff', 0.24, 0.4, 3, 3);
+  for (let n = 0; n < (k.drift ? 4 : 1); n++) bit(k.x - fx * 2.6 + rough(1), k.y + y + 0.2, k.z - fz * 2.6 + rough(1), n % 2 ? '#bdf0fb' : '#fff', 0.36, 0.5, k.drift ? 6 : 4, 3);
+}
+// The white trail behind every boat rides on the waves and fades into the water.
+function wake(dt) {
+  if (!world.look.includes(6)) return; if (!G.wake) { G.wake = new THREE.InstancedMesh(WAKE, WAKEM, 900); G.wake.frustumCulled = false; G.wake.renderOrder = 3; G.wake.setColorAt(0, FRESH); G.group.add(G.wake); }
+  G.wakes = G.wakes.filter(o => (o.t += dt) < o.L).slice(-900);
+  G.wakes.forEach((o, i) => { const u = o.t / o.L; o.x += o.vx * dt; o.z += o.vz * dt; G.wake.setMatrixAt(i, QM.compose(QV.set(o.x, o.y + UP + 0.12 + wave(o.x, o.z) * o.c, o.z), QQ.setFromEuler(QE.set(0, o.a, 0, 'YXZ')), QS.set(o.w * (1 + u) * (1 - u * u), 1, o.l))); G.wake.setColorAt(i, TC.copy(FRESH).lerp(FADED, u * 0.7)); });
+  G.wake.count = G.wakes.length; G.wake.instanceMatrix.needsUpdate = G.wake.instanceColor.needsUpdate = true;
+}
+// The top of a building at a spot, if it is higher than y. Trees don't count. It reaches a little past the walls (room), so that only a rotor can clip into them. The list is made the first time someone flies.
+function tallest(x, z, y, room = 1.5) {
+  if (!world.tall) { const m = new THREE.Matrix4(); world.tall = []; world.scene.traverse(o => { if (!o.userData.solid) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); const w = o.userData.solid, g = o.geometry.boundingBox.clone(); if (w > 1) { g.min.x = g.min.z = -w; g.max.x = g.max.z = w; } const b = g.clone().applyMatrix4(m); b.w = [0, 8].map(n => Math.hypot(...m.elements.slice(n, n + 3)) * (n ? g.max.z - g.min.z : g.max.x - g.min.x) / 2); b.g = g; b.in = m.clone().invert(); if (b.max.y > 4 && b.min.y < 30) world.tall.push(b); } }); }
+  for (const b of world.tall) if (b.max.y > y && within(b, x, z, room)) y = b.max.y; return y;
+}
+// Is a spot inside a building, or closer to its walls than room?
+function within(b, x, z, room) {
+  if (x < b.min.x - room || x > b.max.x + room || z < b.min.z - room || z > b.max.z + room) return false; QV.set(x, (b.min.y + b.max.y) / 2, z).applyMatrix4(b.in);
+  const f = (v, n, w) => Math.max(0, Math.abs((v - (b.g.min[n] + b.g.max[n]) / 2) / (b.g.max[n] - b.g.min[n]) * 2) * w - w); return f(QV.x, 'x', b.w[0]) ** 2 + f(QV.z, 'z', b.w[1]) ** 2 <= room * room;
+}
+// The secret helicopter takes the place of the car, and its shadow shows what is right below.
+function flying(k, u, m, dt) {
+  const on = !!k.heli; if (on && !u.heli) { m.add(u.heli = helicopter(COLORS[k.color].c, k.human && new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), tag(k.player + 1)))); G.group.add(u.shade = shade()); }
+  if (!u.heli) return false; if (u.heli.visible !== on || u.tilt.visible === on) { u.heli.visible = u.shade.visible = on; u.tilt.visible = !on; u.sh.visible = !on && !k.boat; u.pitch = 0; } if (!on) return false;
+  const h = u.heli, s = h.userData; m.position.set(k.x, k.y + 0.15 * Math.sin(now / 300), k.z); m.rotation.set(0, k.a, 0); h.rotation.x = 0.26 * clamp(k.v / 60, -0.5, 1); h.rotation.y += (0.7 * wrap(k.m - k.a) - h.rotation.y) * Math.min(1, dt * 12); h.rotation.z = k.steer * 0.3 * clamp(Math.abs(k.v) / 20, 0.3, 1);
+  s.top.rotation.y += dt * 21; s.tail.rotation.x += dt * 30; u.shade.position.set(k.x, Math.min(k.floor ?? k.y, k.y) + 0.35, k.z); u.shade.scale.setScalar(2.6); return true;
+}
+const sunk = c => !!world.deep && c.position.y < -0.35; // is this camera under water?
 function syncCars(dt) {
-  G.show?.update(dt, now);
+  WT.value = now / 1000; world.pods?.update(WT.value, bit); world.deep?.update(WT.value); if (world.jelly) { world.jelly.update(WT.value); (G.zaps ||= new Zaps(G.group)).update(race.karts, STUN); } wake(dt); G.show?.update(dt, now);
   race.karts.forEach((k, i) => {
-    const m = G.cars[i], u = m.userData, fx = Math.sin(k.a), fz = Math.cos(k.a), g = race.place(k, 0), slope = (race.place(k, 1.8).y - race.place(k, -1.8).y) / 3.6 * Math.cos(wrap(k.a - Math.atan2(g.tx, g.tz)));
+    if (flying(k, G.cars[i].userData, G.cars[i], dt)) return; const m = G.cars[i], u = m.userData, fx = Math.sin(k.a), fz = Math.cos(k.a), g = race.place(k, 0), slope = (race.place(k, 1.8).y - race.place(k, -1.8).y) / 3.6 * Math.cos(wrap(k.a - Math.atan2(g.tx, g.tz)));
     m.position.set(k.x, k.y + UP + (k.flat > 0 ? 0.05 : 0), k.z); m.rotation.y = k.a; u.pitch = (u.pitch || 0) + (-Math.atan(slope) - (u.pitch || 0)) * (dt ? Math.min(1, dt * 12) : 1); m.rotation.x = u.pitch;
     u.tilt.rotation.z = k.steer * 0.07 * Math.min(1, Math.abs(k.v) / 12); u.tilt.rotation.y = k.drift ? 0 : -k.steer * 0.1;
     u.wheels[0].rotation.y = u.wheels[1].rotation.y = (k.drift ? k.drift * 0.4 : -k.steer * 0.45); u.wheels.forEach(w => { w.children[0].rotation.x += k.v * dt * 2; });
+    afloat(k, m, dt);
     if (!dt) return; const bx = k.x - fx * 2, bz = k.z - fz * 2;
     if (k.mud && Math.abs(k.v) > 4 && Math.random() < 0.7) bit(k.x - fx * 1.4 + (Math.random() - 0.5) * 1.8, k.y + 0.2, k.z - fz * 1.4 + (Math.random() - 0.5) * 1.8, Math.random() < 0.5 ? '#5b3a20' : '#7b4f2b', 0.28, 0.5, 4, 3);
-    if (k.drift) { // tyre marks, smoke, and sparks that show how big the boost will be
+    if (k.drift && !k.boat) { // tyre marks, smoke, and sparks that show how big the boost will be
       const c = SPARK(k), sx = Math.cos(k.a), sz = -Math.sin(k.a), len = Math.max(0.5, k.v * dt * 1.25); QE.set(m.rotation.x, k.m, 0, 'YXZ'); QQ.setFromEuler(QE);
       for (const o of [-0.95, 0.95]) { const x = k.x - fx * 1.15 + sx * o, z = k.z - fz * 1.15 + sz * o; G.skid.setMatrixAt(G.skidN++ % 500, QM.compose(QV.set(x, k.y + UP + 0.04, z), QQ, QS.set(1, 1, len))); if (Math.random() < 0.6) bit(x - fx * 0.5, k.y + 0.3, z - fz * 0.5, c, k.charge >= YELLOW ? 0.26 : 0.4, 0.35, k.charge >= YELLOW ? 3.5 : 1.2, 4); }
       G.skid.count = Math.min(500, G.skidN); G.skid.instanceMatrix.needsUpdate = true;
@@ -462,11 +556,11 @@ function syncCars(dt) {
     // Streaks of air slide past while a draft builds up.
     if (k.tow && k.draft > 0.2) for (const o of [-1.25, 1.25]) if (Math.random() < 0.35 + 0.6 * k.draft / DRAFT) { const u = Math.random() * 3; bit(k.x + fx * (3 - u) + Math.cos(k.a) * o, k.y + 0.4 + Math.random() * 1.3, k.z + fz * (3 - u) - Math.sin(k.a) * o, '#dff3ff', 0.2 + 0.12 * k.draft / DRAFT, 0.22, 0.6, 1); }
     if (k.launch && !race.go) bit(bx + (Math.random() - 0.5), k.y + 0.5, bz, '#fff', 0.5, 0.4, 2, 3);
-    if (k.boost > 0) for (let q = 0; q < 2; q++) bit(bx + (Math.random() - 0.5), k.y + 0.6, bz, ['#ffc21a', '#ff7a1f', '#f23a4c'][q + (Math.random() > 0.5)], 0.45, 0.35, 1, 2);
+    if (k.boost > 0) for (let q = 0; q < 2; q++) bit(bx + (Math.random() - 0.5), k.y + 0.6, bz, (k.dived ? ['#ffffff', '#8fe9ff', '#4fd0ff'] : ['#ffc21a', '#ff7a1f', '#f23a4c'])[q + (Math.random() > 0.5)], 0.45, 0.35, 1, 2);
     else if (Math.abs(k.steer) > 0.85 && k.v > 17 && !k.drift && Math.random() < 0.35) bit(bx, k.y + 0.2, bz, THEMES[world.look[k.i]].dust, 0.35, 0.4, 1.5, 2);
   });
   const M = new THREE.Matrix4(); let n = 0; G.bits = G.bits.filter(b => (b.t -= dt) > 0);
-  for (const b of G.bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.vy -= 14 * dt; const s = b.s * (0.3 + 0.7 * b.t / b.l); M.makeScale(s, s, s).setPosition(b.x, b.y, b.z); G.fx.setMatrixAt(n, M); G.fx.setColorAt(n++, b.c); }
+  for (const b of G.bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.vy -= (b.g ?? 14) * dt; const s = b.s * (0.3 + 0.7 * b.t / b.l); M.makeScale(s, s, s).setPosition(b.x, b.y, b.z); G.fx.setMatrixAt(n, M); G.fx.setColorAt(n++, b.c); }
   G.fx.count = n; G.fx.instanceMatrix.needsUpdate = true; G.fx.instanceColor.needsUpdate = true;
 }
 function hud() {
@@ -474,7 +568,7 @@ function hud() {
     const h = G.huds[i], set = (el, v) => { if (h.was[el] !== v) { h.was[el] = v; h[el].innerHTML = v; } };
     set('pos', k.done ? '' : ordHtml(k.place)); set('lap', k.done ? '' : `Lap ${clamp(Math.floor(k.prog / track.path.len) + 1, 1, race.laps)}/${race.laps}`);
     const gone = h.lost && (now - h.lost.t) / 1000; if (gone > 0.75 || k.item || k.next) h.lost = null;
-    set('item', !race.items || k.done ? '' : h.lost ? lostSlot(k, h.lost.what, gone) : slot(k, race.items.kinds)); const fog = (k.fog || 0).toFixed(2); if (h.was.fog !== fog) h.haze.opacity = h.was.fog = fog; if (h.until && now > h.until) { h.until = 0; h.msg.textContent = ''; }
+    set('item', k.done || k.heli ? '' : h.lost ? lostSlot(k, h.lost.what, gone) : slot(k, race.items.kinds)); const fog = (k.fog || 0).toFixed(2); if (h.was.fog !== fog) h.haze.opacity = h.was.fog = fog; if (h.until && now > h.until) { h.until = 0; h.msg.textContent = ''; }
   });
 }
 // A checkered strip across a road that runs in direction "a"
@@ -485,7 +579,7 @@ function checker(c, x, y, a, wide, long, n) {
 function drawMap() {
   const { c, f, line } = G.map; c.clearRect(0, 0, 480, 280); c.lineJoin = 'round'; c.strokeStyle = '#fff'; c.lineWidth = 32; c.stroke(line); G.map.spots.forEach((q, i) => { c.strokeStyle = THEMES[i + 1].ground; c.stroke(q); }); c.strokeStyle = ROAD; c.lineWidth = 20; c.stroke(line);
   const q = track.path.at(track.path.ds * 2), [x, y] = f(q.x, q.z); checker(c, x, y, Math.atan2(q.tz, q.tx), 20, 10, 4); // the finish line, just as wide as the road
-  for (const p of race.items?.portals || []) for (const e of p.ends) { const [x, y] = f(e.x, e.z); c.beginPath(); c.arc(x, y, 15, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 8; c.strokeStyle = COLORS[p.k.color].c; c.stroke(); }
+  for (const p of race.items.portals) for (const e of p.ends) { const [x, y] = f(e.x, e.z); c.beginPath(); c.arc(x, y, 15, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 8; c.strokeStyle = COLORS[p.k.color].c; c.stroke(); }
   for (const k of [...race.karts].sort((a, b) => a.human - b.human || b.id - a.id)) { const [x, y] = f(k.x, k.z); c.beginPath(); c.arc(x, y, k.human ? 18 : 11, 0, 7); c.fillStyle = COLORS[k.color].c; c.fill(); c.lineWidth = 5; c.strokeStyle = '#fff'; c.stroke(); if (k.human) { c.fillStyle = '#fff'; c.font = '24px Marker'; c.textAlign = 'center'; c.fillText(k.player + 1, x - 1, y + 9); } }
 }
 // The camera is a little behind its car, so it goes through a portal a moment later. Until then it stays where it was, and sees the car through the ring.
@@ -500,8 +594,17 @@ function chase(c, k, dt, rear) {
 function aim(c, k, dt, rear, high = v => race.place(k, v).y) {
   const u = c.userData, q = 1 - Math.exp(-6 * dt); u.a += wrap(k.m + wrap(k.a - k.m) * 0.4 - u.a) * q; // look mostly where the car is going, so a drift shows its side
   if (k.done && !calm && !world.tunnel[k.i]) u.a += dt * 0.9;
+  u.up = (u.up || 0) + ((k.heli ? 1 : 0) - (u.up || 0)) * (1 - Math.exp(-3 * dt));
+  if (k.heli) { // from behind and above, looking down at the road
+    const h = u.up, a = u.a + (rear ? Math.PI : 0), s = Math.sin(a), q = Math.cos(a), back = 8.8 + 8 * h, high = 4.3 + 5.2 * h; u.fov += ((calm ? 0 : 8 * clamp(k.v / 60, 0, 1)) - u.fov) * (1 - Math.exp(-6 * dt)); u.y = k.y + high;
+    const clear = o => { for (let n = 2; n <= 12; n++) { const v = n / 12, w = back * v + 1, X = k.x - Math.sin(a + o) * w, Z = k.z - Math.cos(a + o) * w, line = k.y + 0.7 + (high - 1.5) * v; if (world.top(X, Z) > line || tallest(X, Z, line, 0.7) > line) return (n - 1) / 12; } return 1; }; // how far back it sees the helicopter from there
+    let to = 0, best = -9; u.swing ??= 0; for (let n = -9; n <= 9; n++) { const o = n * 0.15, p = clear(o) - Math.abs(o) * 0.3 - Math.abs(o - u.swing) * 0.1; if (p > best) { best = p; to = o; } } // with a building or a mountain behind it, the camera swings around to where the view is clear
+    u.swing += (to - u.swing) * (1 - Math.exp(-7 * dt)); const near = Math.max(0.5, clear(u.swing)), S = Math.sin(a + u.swing), C = Math.cos(a + u.swing);
+    u.near = near < (u.near ?? 1) ? near : (u.near ?? 1) + (near - (u.near ?? 1)) * (1 - Math.exp(-2.5 * dt)); c.position.set(k.x - S * back * u.near, k.y + 1.5 + (high - 1.5) * u.near, k.z - C * back * u.near); c.position.y = Math.max(c.position.y, world.top(c.position.x, c.position.z) + 1.2); return c.lookAt(k.x + S * 9, k.y + 1.6 - 8.5 * h, k.z + C * 9);
+  }
   const a = u.a, big = ease(k.grown || 0), back = 8.8 + 5.5 * big, behind = k.done ? k.y : high(-back), y = Math.max(k.y * 0.6 + behind * 0.4, behind);
-  u.y += (y + 4.3 + 3.4 * big - u.y) * (1 - Math.exp(-9 * dt)); u.fov += ((calm ? 0 : k.auto > 0 ? 24 : k.boost > 0 ? 9 : 0) - u.fov) * q;
+  const dip = k.dived && track.path.at(k.prog + 8).y < track.path.at(k.prog).y - 0.5; // on the way down the camera goes under quickly, so the boat is not hidden below the waves for long
+  u.y += ((dip ? Math.min(y + 4.3, k.y + 3.8) : y + 4.3) + 3.4 * big - u.y) * (1 - Math.exp(-(dip ? 14 : 9) * dt)); u.fov += ((calm ? 0 : k.auto > 0 ? 24 : k.boost > 0 ? 9 : 0) - u.fov) * q;
   if (rear) { // looking back: the camera hops in front of the car and turns around
     const f = high(back), r = high(-8); c.position.set(k.x + Math.sin(a) * back, Math.max(k.y * 0.6 + f * 0.4, f) + 4.3 + 3.4 * big, k.z + Math.cos(a) * back); return c.lookAt(k.x - Math.sin(a) * 6, r * 0.6 + k.y * 0.4 + 1.6, k.z - Math.cos(a) * 6);
   }
@@ -517,26 +620,27 @@ function drawRace() {
     cam.fov = 40 + 20 * t; cam.position.lerpVectors(TOPCAM.position, to.position, t); cam.position.y = TOPCAM.position.y + (to.position.y - TOPCAM.position.y) * (1 - (1 - t) ** 1.6); cam.quaternion.slerpQuaternions(TOPCAM.quaternion, to.quaternion, t * t); cam.near = Math.max(0.5, (cam.position.y - 90) * 0.5); draw(world.scene, cam, 0, 0, SW, SH); cam.near = 0.5; return; // looking from closer by keeps the ground from flickering through the road
   }
   if (mode === 'results' || mode === 'final') {
-    world.mood(G.mood ||= {}, world.look[G.star.i], 0.05); const w = G.star, t = calm ? 0.6 : (now - since) / 2600, a = w.a + 0.55 + Math.sin(t) * 0.35, rx = Math.cos(a), rz = -Math.sin(a);
-    cam.fov = 45; cam.up.set(0, 1, 0); cam.position.set(w.x + Math.sin(a) * 9.5, w.y + 3.4, w.z + Math.cos(a) * 9.5); cam.lookAt(w.x - rx * 3, w.y + 1, w.z - rz * 3); return draw(world.scene, cam, 0, 0, SW, SH);
+    const w = G.star, t = calm ? 0.6 : (now - since) / 2600, a = w.a + 0.55 + Math.sin(t) * 0.35, rx = Math.cos(a), rz = -Math.sin(a);
+    cam.fov = 45; cam.up.set(0, 1, 0); cam.position.set(w.x + Math.sin(a) * 9.5, w.y + 3.4, w.z + Math.cos(a) * 9.5); cam.lookAt(w.x - rx * 3, w.y + 1, w.z - rz * 3); (G.mood ||= {}).under = sunk(cam); world.mood(G.mood, world.look[w.i], 0.05); return draw(world.scene, cam, 0, 0, SW, SH);
   }
   const L = LAYOUT[G.humans.length];
   G.humans.forEach((k, i) => {
     const c = G.cams[i], [x, y, w, h] = L[i].map((v, n) => v * (n % 2 ? SH : SW)), smoke = k.fog || 0, look = s => world.look[((Math.round(s / track.path.ds) % track.path.N) + track.path.N) % track.path.N]; traps(!k.learn);
     c.fov = (L.length === 2 ? 44 : 60) + c.userData.fov; c.aspect = w / h; c.updateProjectionMatrix(); c.updateMatrixWorld();
     const clear = v => race.karts.forEach((o, j) => { G.cars[j].visible = (v === c && o === k) || G.cars[j].position.distanceTo(v.position) > (o.big ? 4.2 : 5.2); }); // a car right at the camera would block the view
-    if (G.show?.rings.size && lookThrough(R, [...G.show.rings], c, [x, SH - y - h, w, h], quality < 0.7 ? 0 : L.length > 2 ? 75 : 130, G.cars, k.learn, (v, e, n, part) => { clear(v); world.mood({ smoke }, look(e.s + 14 * n), 1); view(world.scene, v, x, y, w, h, '#000', part); })) twice = true; // a slow computer only gets the swirl
-    clear(c); (c.userData.mood ||= {}).smoke = smoke; world.mood(c.userData.mood, c.userData.trail ? look(c.userData.trail[0].s) : world.look[k.i], 0.045); view(world.scene, c, x, y, w, h); putBack();
+    if (G.show?.rings.size && lookThrough(R, [...G.show.rings], c, [x, SH - y - h, w, h], quality < 0.7 ? 0 : L.length > 2 ? 75 : 130, G.cars, k.learn, (v, e, n, part) => { clear(v); world.mood({ smoke, under: sunk(v) }, look(e.s + 14 * n), 1); view(world.scene, v, x, y, w, h, '#000', part); })) twice = true; // a slow computer only gets the swirl
+    if (world.snow) { const q = world.snow.material.uniforms.on, s = world.look[k.i] === 7 && !world.tunnel[k.i] ? 1 : 0; c.userData.snow = (c.userData.snow ?? s) + (s - (c.userData.snow ?? s)) * 0.06; q.value = c.userData.snow; world.snow.visible = q.value > 0.02; }
+    clear(c); (c.userData.mood ||= {}).smoke = smoke; c.userData.mood.under = sunk(c); world.mood(c.userData.mood, c.userData.trail ? look(c.userData.trail[0].s) : world.look[k.i], 0.045); view(world.scene, c, x, y, w, h); putBack();
   });
 }
 
 // ---- Results ----------------------------------------------------------------
 const row = (k, n, extra) => `<div class="row ${k.human ? 'me' : ''}" style="--c:${COLORS[k.color].c}"><b>${n}</b><u></u><span>${COLORS[k.color].name}</span>${extra ? `<em>${extra}</em>` : ''}${k.human ? `<div class="badge">P${k.player + 1}</div>` : ''}</div>`;
 function results() {
-  const order = [...race.karts].sort((a, b) => a.place - b.place), best = order[0]; if (best.human) players[best.player].wins++;
+  const ends = [...race.karts].sort((a, b) => a.place - b.place), best = ends[0]; order = ends.map(({ color, car, human }) => ({ color, car, human })); if (best.human) players[best.player].wins++;
   setMode('results'); sel = 0; G.star = best; G.cars.forEach(c => { c.visible = true; });
-  if (gp) { gp.last = {}; order.forEach((k, i) => { gp.score[k.color] += POINTS[i]; gp.last[k.color] = i; }); gp.round++; }
-  G.rows = order.map((k, i) => row(k, k.place, gp ? `+${POINTS[i]} <strong>${gp.score[k.color]}</strong>` : k.human && players[k.player].wins ? `${players[k.player].wins} ${players[k.player].wins > 1 ? 'wins' : 'win'}` : '')).join('');
+  if (gp) { gp.last = {}; ends.forEach((k, i) => { gp.score[k.color] += POINTS[i]; gp.last[k.color] = i; }); gp.round++; }
+  G.rows = ends.map((k, i) => row(k, k.place, gp ? `+${POINTS[i]} <strong>${gp.score[k.color]}</strong>` : k.human && players[k.player].wins ? `${players[k.player].wins} ${players[k.player].wins > 1 ? 'wins' : 'win'}` : '')).join('');
 }
 const saveLabel = () => G.full ? `Full! Throw one away first` : track.saved ? 'Saved!' : 'Save this track';
 function keep() { if (track.saved) return; if (save(track)) { track.saved = true; G.full = false; } else G.full = true; }

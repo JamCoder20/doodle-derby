@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { mat, col, part, join, box, ball, cyl, cone, H } from './shapes.js';
 import { PAGE, SCALE } from './track.js';
+import { coralRail } from './deep.js';
+import { WATER, SNOWY, snowman } from './biomes.js';
 import { GW, GH, CELL, lookAt } from './paint.js';
 
 const day = { sky: '#ffffff', fog: '#dff0ff', near: 330, far: 900, light: 1 };
@@ -12,6 +14,8 @@ export const THEMES = [
   { name: 'Mine', road: '#6a6679', edge: '#474356', ground: '#4c475c', dust: '#b9b3cc', post: '#7a5230', rail: ['#7d788e', '#69647a', '#8a8499'], mood: { sky: '#2a2740', fog: '#1d1a2b', near: 22, far: 150, light: 0.62 } },
   { name: 'Desert', road: '#dcae68', edge: '#c78a47', ground: '#f1c980', dust: '#f3d79c', post: '#c78a47', rail: ['#d9925a', '#c97f49', '#e5a56c'], mood: { sky: '#fff3e2', fog: '#ffd9a0', near: 150, far: 620, light: 1.06 } },
   { name: 'Farm', road: '#b5854f', edge: '#69b347', ground: '#80ca57', dust: '#ffe08a', post: '#c9463a', rail: ['#ffffff', '#f3efe4'], mood: { sky: '#ffffff', fog: '#d9f1ff', near: 260, far: 800, light: 1.03 } },
+  { name: 'Water', road: '#8fe3f5', edge: '#d8c9a8', ground: '#1a92d6', dust: '#ffffff', post: '#d8c9a8', rail: ['#f23a4c', '#ffffff'], mood: { sky: '#f2fbff', fog: '#c4ecfb', near: 220, far: 760, light: 1.04 } },
+  { name: 'Snow', road: '#c3d6ea', edge: '#f4faff', ground: '#f3f9ff', dust: '#ffffff', post: '#8fd0ee', rail: ['#ffffff', '#d5ecfa', '#eef8ff'], mood: { sky: '#dfeaf6', fog: '#d9e8f5', near: 60, far: 380, light: 0.95 } },
 ];
 
 // ---- Ground patterns, also used by the marker on the drawing page -----------
@@ -26,6 +30,8 @@ export function tile(t) {
   if (t === 3) for (let i = 0; i < 24; i++) { const s = 7 + rnd() * 16; x.fillStyle = i % 2 ? '#3f3a4e' : '#5d5870'; wrap(rnd() * 256, rnd() * 256, () => { x.beginPath(); for (let k = 0; k < 6; k++) x.lineTo(Math.cos(k * 1.05) * s, Math.sin(k * 1.05 + 0.3) * s * 0.8); x.fill(); }); }
   if (t === 4) { x.strokeStyle = '#dfb163'; x.lineWidth = 7; for (let k = 0; k < 4; k++) { x.beginPath(); for (let u = -8; u <= 264; u += 8) x.lineTo(u, 32 + k * 64 + 10 * Math.sin(u / 256 * 12.566 + k)); x.stroke(); } }
   if (t === 5) { x.fillStyle = '#74bf4c'; for (let k = 0; k < 4; k++) x.fillRect(0, k * 64, 256, 32); x.strokeStyle = '#a5e06f'; x.lineWidth = 5; for (let i = 0; i < 22; i++) wrap(rnd() * 256, rnd() * 256, () => { x.beginPath(); x.moveTo(-6, -10); x.lineTo(0, 6); x.lineTo(6, -10); x.stroke(); }); }
+  if (t === 6) { x.strokeStyle = '#6cc8f2'; x.lineWidth = 7; for (let k = 0; k < 4; k++) for (let m = 0; m < 2; m++) wrap(k % 2 * 64 + m * 128, 32 + k * 64, () => { x.beginPath(); x.arc(-16, 0, 16, 0.3, 2.84); x.moveTo(31, 5); x.arc(16, 0, 16, 0.3, 2.84); x.stroke(); }); }
+  if (t === 7) for (let i = 0; i < 16; i++) { const s = 14 + rnd() * 20, a = rnd() * 0.6; x.fillStyle = i % 2 ? '#e2eefa' : '#ffffff'; wrap(rnd() * 256, rnd() * 256, () => { x.rotate(a); x.beginPath(); x.ellipse(0, 0, s, s * 0.3, 0, 0, 7); x.fill(); }); }
   return tiles[t] = c;
 }
 
@@ -36,23 +42,26 @@ export const railShapes = () => [
   join([part(ball, '#fff', [0, -0.1, -0.24], [0.95, 0.95, 0.32]), part(ball, '#d8d4e4', [0.1, -0.2, 0.25], [0.8, 0.75, 0.3])]), // mine rocks
   join([part(box, '#fff', [0, -0.1, 0], [0.95, 1, 0.9]), part(box, '#f3d3ae', [0, 0.45, 0], [1.1, 0.2, 0.97])]), // desert sandstone
   join([part(box, '#fff', [0, 0.45, 0], [0.16, 0.26, 1]), part(box, '#fff', [0, -0.1, 0], [0.16, 0.26, 1]), part(box, '#e5dfd0', [0, 0.05, 0], [0.34, 1.5, 0.07])]), // farm fence
+  join([part(cyl, '#fff', [0, -0.35, 0], [0.5, 0.3, 0.5], [H, 0, 0]), part(cyl, '#fff', [0, -0.35, 0.16], [0.36, 0.06, 0.36], [H, 0, 0]), part(cyl, '#e8d9a8', [0, -0.35, 0], [0.09, 1, 0.09], [H, 0, 0])]), // float line
+  join([part(ball, '#fff', [0, -0.35, -0.24], [1.15, 1, 0.34]), part(ball0, '#fff', [0.1, -0.4, 0.25], [1.05, 0.9, 0.38])]), // snow bank
+  coralRail(), // under water
 ];
 export const colGeo = () => join([part(cyl, '#fff', [0, 0.5, 0], [0.9, 1, 0.9]), part(box, '#ddd', [0, 0.03, 0], [2.4, 0.06, 2.4])]);
 // Timber frame with two lanterns
 export const frameGeo = () => [join([part(box, '#7a5230', [8.9, 3.6, 0], [0.7, 7.2, 0.7]), part(box, '#7a5230', [-8.9, 3.6, 0], [0.7, 7.2, 0.7]), part(box, '#8d6138', [0, 7.4, 0], [18.8, 0.7, 0.8]), part(box, '#3a3548', [6, 6.9, 0], [0.08, 0.5, 0.08]), part(box, '#3a3548', [-6, 6.9, 0], [0.08, 0.5, 0.08])]), join([part(ball, '#fff', [6, 6.3, 0], [0.45, 0.55, 0.45]), part(ball, '#fff', [-6, 6.3, 0], [0.45, 0.55, 0.45])])];
 // Rough rock tunnels over every step of road that is marked in "on". The rock is thick, and thickest at the openings.
-export function archGeo(P, on, rnd) {
+export function archGeo(P, on, rnd, ice) { // ice: [inside colors, outside colors]
   const n = 7, runs = []; let run = null;
   for (let i = 0; i + 3 < P.N; i += 3) { if (![0, 1, 2, 3].every(q => on[i + q])) { run = null; continue; } if (!run) runs.push(run = [i]); run.push(i + 3); }
-  const pos = [], cols = [], tones = ['#5b566c', '#514c62', '#666078'], outer = ['#6b6580', '#5f5974', '#78718c'];
+  const pos = [], cols = [], tones = ice?.[0] || ['#5b566c', '#514c62', '#666078'], outer = ice?.[1] || ['#6b6580', '#5f5974', '#78718c'], wide = ice ? 1.2 : 1;
   const ring = (i, thick) => { const o = []; for (let k = 0; k <= n; k++) {
-    const a = Math.PI * k / n, mid = k && k < n, r = thick ? rnd() : 0, j = mid && !thick ? 1 + (rnd() - 0.3) * 0.14 : 1, d = (10.3 + thick * (0.85 + r * 0.3)) * Math.cos(a) * j, y = (9.4 + (thick && thick * (0.8 + r * 0.6) + 0.9)) * Math.sin(a) ** (thick ? 0.6 : 0.8) * j;
+    const a = Math.PI * k / n, mid = k && k < n, r = thick ? rnd() : 0, j = mid && !thick ? 1 + (rnd() - 0.3) * 0.14 : 1, d = (10.3 + thick * (0.85 + r * 0.3)) * Math.cos(a) * j * wide, y = (9.4 + (thick && thick * (0.8 + r * (ice ? 1.5 : 0.6)) + 0.9)) * Math.sin(a) ** (thick ? 0.6 : 0.8) * j;
     o.push([P.x[i] - P.tz[i] * d, mid ? P.h[i] + y : P.land ? P.h[i] - (P.flat[i] + 3) : -0.2, P.z[i] + P.tx[i] * d]); } return o; };
-  const skin = (A, B, c) => { for (let k = 0; k < n; k++) { pos.push(...A[k], ...B[k], ...B[k + 1], ...A[k], ...B[k + 1], ...A[k + 1]); for (let f = 0; f < 2; f++) { col.set(c[rnd() * 3 | 0]); for (let v = 0; v < 3; v++) cols.push(col.r, col.g, col.b); } } };
+  const skin = (A, B, c, out) => { for (let k = 0; k < n; k++) { pos.push(...A[k], ...B[k], ...B[k + 1], ...A[k], ...B[k + 1], ...A[k + 1]); for (let f = 0; f < 2; f++) { col.set(ice && out ? k < 2 || k > n - 3 ? ['#7cccf2', '#96d9f7', '#b2e5fb'][rnd() * 3 | 0] : c[rnd() * 3 | 0] : c[rnd() * 3 | 0]); for (let v = 0; v < 3; v++) cols.push(col.r, col.g, col.b); } } };
   for (const r of runs) {
-    const m = r.length - 1, inn = r.map(i => ring(i, 0)), out = r.map((i, q) => ring(i, 2.7 + 1.5 * Math.max(0, 1 - Math.min(q, m - q) * 3 * P.ds / 16)));
-    for (let q = 0; q < m; q++) { skin(inn[q], inn[q + 1], tones); skin(out[q], out[q + 1], outer); }
-    skin(inn[0], out[0], outer); skin(inn[m], out[m], outer); // the rock face around each opening
+    const m = r.length - 1, inn = r.map(i => ring(i, 0)), out = r.map((i, q) => ring(i, (ice ? 7 : 2.7) + 1.5 * Math.max(0, 1 - Math.min(q, m - q) * 3 * P.ds / 16)));
+    for (let q = 0; q < m; q++) { skin(inn[q], inn[q + 1], tones); skin(out[q], out[q + 1], outer, 1); }
+    skin(inn[0], out[0], outer, 1); skin(inn[m], out[m], outer, 1); // the rock face around each opening
   }
   if (!pos.length) return null; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); g.computeVertexNormals(); return g;
 }
@@ -101,8 +110,9 @@ const LOOK = [null,
   () => [[60, 3, [part(ball, '#6b6580', [0, 0.9, 0], [2.3, 1.7, 2]), part(ball, '#7b758f', [1.4, 0.5, 0.9], [1.2, 1, 1.1])]], [44, 2, [part(cone, '#5f5973', [0, 2.7, 0], [1.2, 5.6, 1.2]), part(cone, '#6f6985', [1.1, 1.3, 0.4], [0.7, 2.8, 0.7])]], [26, 2.2, crystal('#9f6bff', '#c39bff')], [26, 2.2, crystal('#29d3d0', '#8af2ec')], [10, 2.6, [part(box, '#8a5a34', [0, 1.5, 0], [2, 1.5, 3]), part(box, '#5a5f6d', [0, 0.75, 0], [2.1, 0.25, 3.1]), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => part(cyl, '#3b3f4a', [x, 0.5, z], [0.5, 0.2, 0.5], [0, 0, H])), ...[[0, 0], [.5, .8], [-.5, -.8], [-.4, .7]].map(([x, z]) => part(ball, '#ffc93a', [x, 2.35, z], [0.65, 0.5, 0.6]))]]],
   () => [[34, 2.4, cactus()], [7, 7, [part(cyl, '#d9854c', [0, 3, 0], [6, 6, 5.4]), part(cyl, '#eda468', [0, 7, 0], [5, 2.2, 4.4]), part(cyl, '#c97440', [0, 9.4, 0], [4.3, 2.8, 3.8])]], [30, 2, [part(ball, '#d99a63', [0, 0.7, 0], [1.7, 1.2, 1.5]), part(ball, '#c98750', [1.2, 0.4, 0.5], [0.9, 0.8, 0.8])]], [26, 1.4, [0, 1, 2, 3, 4].map(i => part(cone, '#b8a24e', [Math.cos(i * 1.257) * 0.5, 0.6, Math.sin(i * 1.257) * 0.5], [0.16, 1.7, 0.16], [Math.sin(i * 1.257) * 0.6, 0, -Math.cos(i * 1.257) * 0.6]))], [3, 7, [part(new THREE.ConeGeometry(1, 1, 4), '#f0c070', [0, 4.2, 0], [7.4, 8.4, 7.4], [0, 0.785, 0])]], [6, 1.6, [part(box, '#fff6e2', [0, 0.7, 0], [1, 0.8, 1]), part(cone, '#fff6e2', [0.75, 1.3, 0], [0.16, 1.1, 0.16], [0, 0, -0.5]), part(cone, '#fff6e2', [-0.75, 1.3, 0], [0.16, 1.1, 0.16], [0, 0, 0.5]), part(box, '#4b3b2c', [0.25, 0.8, 0.5], [0.24, 0.24, 0.06]), part(box, '#4b3b2c', [-0.25, 0.8, 0.5], [0.24, 0.24, 0.06])]]],
   () => [[4, 6.4, [part(box, '#d8443c', [0, 2.5, 0], [6, 5, 8]), part(box, '#8a2f35', [1.65, 5.8, 0], [4.6, 0.4, 8.6], [0, 0, -0.75]), part(box, '#8a2f35', [-1.65, 5.8, 0], [4.6, 0.4, 8.6], [0, 0, 0.75]), part(box, '#d8443c', [0, 5.4, 0], [2.6, 2, 7.8]), part(box, '#fff', [0, 1.6, 4.05], [2.6, 3.2, 0.1]), part(box, '#8a2f35', [0, 1.6, 4.1], [2.1, 2.7, 0.1])]], [4, 3.2, [part(cyl, '#d3d8e2', [0, 4.5, 0], [2, 9, 2]), part(ball, '#aab2c0', [0, 9, 0], [2, 1.4, 2]), part(cyl, '#b9c0cd', [0, 3, 0], [2.05, 0.3, 2.05]), part(cyl, '#b9c0cd', [0, 6, 0], [2.05, 0.3, 2.05])]], [22, 3, [part(cyl, '#8a5a34', [0, 1.3, 0], [0.45, 2.6, 0.45]), part(ball, '#48ad4b', [0, 4, 0], [2.3, 2.1, 2.3]), ...[[1.7, 4.6, 1], [-1.6, 3.6, 1.3], [0.4, 5, -1.9], [-1.3, 5.2, -0.6]].map(p => part(ball, '#ff4040', p, [0.32, 0.32, 0.32]))]], [70, 1.5, [-1, 0, 1].flatMap(i => [part(cone, '#5fae3c', [i * 0.9, 1.2, 0], [0.35, 2.4, 0.35]), part(ball, '#ffd23c', [i * 0.9 + 0.2, 1.5, 0.2], [0.16, 0.4, 0.16])])], [16, 1.8, cow()], [20, 1.4, [part(cyl, '#4f9e3d', [0, 1.3, 0], [0.11, 2.6, 0.11]), part(cyl, '#ffc61a', [0, 2.7, 0.1], [0.85, 0.12, 0.85], [H, 0, 0]), part(cyl, '#7a4a25', [0, 2.7, 0.18], [0.4, 0.12, 0.4], [H, 0, 0])]]],
+  WATER, SNOWY,
 ];
-const made = [];
+const made = [], SOLID = { 4: { 1: 5, 4: 3 }, 6: { 1: 2.3, 2: 3.6 } }; // half the width of big desert rocks and pyramids, and of lighthouses and huts
 export function scatter(t, zone, gapOk, clearView, rnd, scene, land) {
   const cells = []; for (let i = 0; i < zone.length; i++) if (zone[i] === t) cells.push(i); if (cells.length < 40) return;
   const share = Math.min(1, cells.length / (GW * GH) * 1.6), taken = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
@@ -115,6 +125,7 @@ export function scatter(t, zone, gapOk, clearView, rnd, scene, land) {
       let y = 0; if (land) { const q = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => land(x + a * r * (puddle ? 1.3 : 0.7), z + b * r * (puddle ? 1.3 : 0.7))); y = Math.min(...q); if (!(Math.max(...q) - y <= (puddle ? 0.05 : 1.2 + r * 0.7))) continue; } // stands on its lowest corner, never on a cliff, and only mine things stand on the mountain
       taken.push([x, z, r]); m.setMatrixAt(n++, M.compose(V.set(x, y, z), Q.setFromAxisAngle(Y, t === 1 ? Math.round(rnd() * 4) * H : rnd() * 6.283), S.set(s, s * (0.9 + rnd() * 0.25), s)));
     }
+    geo.boundingBox || geo.computeBoundingBox(); m.userData.solid = SOLID[t]?.[made[t].findIndex(q => q[2] === geo)] || ((t === 1 || t === 5) && geo.boundingBox.max.y > 7); // what stops a helicopter: buildings, big and small
     m.count = n; if (n) scene.add(m); else m.dispose();
   }
 }
@@ -132,17 +143,18 @@ const KNOCK = [null,
   () => [part(cyl, '#8f5f36', [0, 0.8, 0], [0.65, 1.6, 0.65]), part(cyl, '#4b4f5c', [0, 0.4, 0], [0.7, 0.16, 0.7]), part(cyl, '#4b4f5c', [0, 1.2, 0], [0.7, 0.16, 0.7])],
   tumbleweed,
   () => [part(cyl, '#f0c94f', [0, 0.85, 0], [0.85, 1.4, 0.85], [0, 0, H]), part(cyl, '#d9ab35', [0, 0.85, 0], [0.5, 1.44, 0.5], [0, 0, H])],
+  null, snowman, // nothing floats in the water lanes
 ];
 const bird = (body, wing, beak) => () => [part(ball, body, [0, 0.4, 0], [0.32, 0.32, 0.55]), part(ball, body, [0, 0.75, 0.42], [0.24, 0.24, 0.24]), part(cone, beak, [0, 0.72, 0.75], [0.09, 0.3, 0.09], [H, 0, 0]), part(box, wing, [0.62, 0.62, 0], [0.9, 0.07, 0.55], [0, 0, 0.45]), part(box, wing, [-0.62, 0.62, 0], [0.9, 0.07, 0.55], [0, 0, -0.45])];
-const FLOCK = [null, bird('#8b93a6', '#b9c0cf', '#ffab2e'), bird('#ff3f4f', '#2b7bff', '#ffd21a'), bird('#3a3350', '#5a4f7c', '#3a3350'), null, bird('#ffffff', '#f3ead8', '#ff8a2b')];
+const FLOCK = [null, bird('#8b93a6', '#b9c0cf', '#ffab2e'), bird('#ff3f4f', '#2b7bff', '#ffd21a'), bird('#3a3350', '#5a4f7c', '#3a3350'), null, bird('#ffffff', '#f3ead8', '#ff8a2b'), bird('#ffffff', '#c9d3e0', '#ffab2e'), null];
 export class Props {
   constructor(P, look, zone, rnd, gapOk, land) {
     this.land = land; this.group = new THREE.Group(); this.P = P; this.kinds = []; this.hits = 0;
     // Birds fly off toward the most open spot, and only as far as there is room, so that they never cross a road or a hill.
     const escape = (x, z) => { const y = land(x, z), turn = rnd() * 6.28; let best = [0, 0]; for (let n = 0; n < 16; n++) { const a = turn + n * Math.PI / 8; let u = 0; while (u < 36 && gapOk(x + Math.sin(a) * (u + 2), z + Math.cos(a) * (u + 2), 6.5) && land(x + Math.sin(a) * (u + 2), z + Math.cos(a) * (u + 2)) < y + 0.5 * u + 0.4) u += 2; if (u > best[0]) best = [u, a]; } return best; };
-    for (const t of [1, 2, 3, 4, 5]) {
-      const list = []; for (let i = 16, side = 1; i < P.N - 18; i++) if (look[i] === t && look[i + 3] === t) { side = -side; const d = side * (P.wall[i] - 2.8 + rnd() * 0.9), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; list.push({ i, side, x, z, y: P.h[i], hx: x, hz: z, hy: P.h[i], vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); i += 9 + (rnd() * 8 | 0); if (list.length > 34) break; }
-      if (list.length) this.add(KNOCK[t], list, 'knock', t);
+    for (const t of [1, 2, 3, 4, 5, 6, 7]) {
+      const list = []; for (let i = 16, side = 1; i < P.N - 18; i++) if (look[i] === t && look[i + 3] === t && !(P.h[i] < -0.3)) { side = -side; const d = side * (P.wall[i] - 2.8 + rnd() * 0.9), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; list.push({ i, side, x, z, y: P.h[i], hx: x, hz: z, hy: P.h[i], vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); i += 9 + (rnd() * 8 | 0); if (list.length > 34) break; }
+      if (list.length && KNOCK[t]) this.add(KNOCK[t], list, 'knock', t);
       if (!FLOCK[t]) continue; const birds = [];
       for (let i = 20, tries = 0; i < P.N - 20 && birds.length < 40; i += 5, tries++) { if (look[i] !== t) continue; const d = (rnd() < 0.5 ? -1 : 1) * (P.wall[i] + 8 + rnd() * 5), x = P.x[i] - P.tz[i] * d, z = P.z[i] + P.tx[i] * d; if (lookAt(zone, x, z) !== t || !gapOk(x, z, 6.5)) continue; const way = escape(x, z), g = birds.length; for (let k = 0; k < 4; k++) { const bx = x + (rnd() - 0.5) * 3, bz = z + (rnd() - 0.5) * 3; const by = land(bx, bz); birds.push({ g, way, x: bx, z: bz, y: by, hx: bx, hz: bz, hy: by, vx: 0, vy: 0, vz: 0, a: rnd() * 6.28, r: 0, w: 0, t: 0, s: 1 }); } i += 26; }
       if (birds.length) this.add(FLOCK[t], birds, 'flock', t);

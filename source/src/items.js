@@ -19,6 +19,7 @@ export function draw(place, cars, rng, kinds = KINDS, learn = false) {
   odds[KINDS.indexOf('first')] = 0; KINDS.forEach((k, i) => { if (!kinds.includes(k)) odds[i] = 0; }); odds[KINDS.indexOf('gun')] *= GUNS[cars] ?? 1; if (!odds.some(o => o > 0)) { const any = GUNS[cars] === 0 && kinds.length > 1 ? kinds.filter(k => k !== 'gun') : kinds; return any[Math.floor(rng() * any.length)]; } // nothing picked suits this place, so any of them will do
   // the first place missile has its own rule, below
   if (place === 2 && odds[SMOKE] && odds[BOOST]) { const some = Math.min(odds[SMOKE], 0.04 * odds.reduce((a, b) => a + b)); odds[SMOKE] -= some; odds[BOOST] += some; } // in second place, 4 in 100 boxes hold a boost instead of smoke
+  odds[SMOKE] *= 0.9; // a little rarer everywhere
   if (learn) odds[KINDS.indexOf('super')] *= LEARN;
   let r = rng() * odds.reduce((a, b) => a + b); return KINDS[odds.findIndex(o => (r -= o) < 0)] || 'boost';
 }
@@ -33,7 +34,7 @@ export function boxRows(P, hazards) {
 }
 // ---- Portals ----------------------------------------------------------------
 // Two rings on the road. Driving into the back one puts a car out at the front one, and driving into the front one puts it out at the back one.
-export const HOP = 197, RING = 4.7; // how far apart they are, which is 6 to 7 seconds of driving, and how wide the opening is to either side
+export const HOP = 168, RING = 4.7; // how far apart they are, which is 5 to 6 seconds of driving, and how wide the opening is to either side
 // Finds a good place for both, starting "lead" ahead of s: fairly straight road, not under a bridge, and with nothing in the way. Returns null when there is none nearby.
 export function findPortal(P, s, lead, hazards = [], taken = []) {
   const apart = (a, b) => Math.abs(((a - b) % P.len + P.len * 1.5) % P.len - P.len / 2);
@@ -54,12 +55,12 @@ export function across(o, A, B, to = {}) { const r = B.a - A.a, c = Math.cos(r),
 
 export class Items {
   constructor(race, kinds = KINDS) {
-    this.race = race; this.kinds = kinds; this.boxes = boxRows(race.path, race.hazards); this.splats = []; this.smokes = []; this.shots = []; this.rockets = []; this.portals = []; this.gold = kinds.includes('first') ? goldTimes(race.rng) : [];
+    this.race = race; this.kinds = kinds; this.boxes = kinds.length ? boxRows(race.path, race.hazards) : []; this.splats = []; this.smokes = []; this.shots = []; this.rockets = []; this.portals = []; this.gold = kinds.includes('first') ? goldTimes(race.rng) : [];
     for (const k of race.karts) Object.assign(k, { item: null, next: null, roll: 0, wait: 0, gun: 0, shot: 0, auto: 0, stun: 0, safe: 0, shield: 0, hop: 0, out: null, from: null, armed: 0, want: false, big: 0, grown: 0, flat: 0, smoky: false, jam: 0, pair: false });
   }
   // The closest car ahead that is still racing, and how far away it is along the track
-  target(k) { let best = null; for (const o of this.race.karts) if (o !== k && !o.done && o.prog > k.prog && (!best || o.prog < best.prog)) best = o; return best; }
-  leader(k) { let best = k; for (const o of this.race.karts) if (!o.done && o.prog > best.prog) best = o; return best === k ? null : best; }
+  target(k) { let best = null; for (const o of this.race.karts) if (o !== k && !o.done && !o.heli && o.prog > k.prog && (!best || o.prog < best.prog)) best = o; return best; }
+  leader(k) { let best = k; for (const o of this.race.karts) if (!o.done && !o.heli && o.prog > best.prog) best = o; return best === k ? null : best; }
   // What a car gets from a box. When a first place missile is due, the next car in the back half finds it.
   prize(k) {
     const R = this.race, n = R.karts.length; if (k.place > n / 2 && k.place > 1 && Math.max(...R.karts.map(o => o.prog)) / R.goal > this.gold[0]) { this.gold.shift(); return 'first'; }
@@ -90,7 +91,7 @@ export class Items {
       case 'grow': return gap > 5 && gap < 60 && !k.mud; case 'portal': return k.prog > 30; default: return !k.mud && Math.abs(k.steer) < 0.5;
     }
   }
-  stun(k) { if (k.safe > 0 || k.auto > 0 || k.done) return false; if (k.shield) return this.block(k); Object.assign(k, { stun: STUN, safe: STUN + 1.5, gun: 0, boost: 0, drift: 0, charge: 0 }); this.race.emit('stun', k); return true; }
+  stun(k, why = '') { if (k.safe > 0 || k.auto > 0 || k.done || k.heli) return false; if (k.shield) return this.block(k); Object.assign(k, { stun: STUN, safe: STUN + 1.5, gun: 0, boost: 0, drift: 0, charge: 0 }); k.why = why; this.race.emit('stun', k, { why }); return true; }
   // A shield lasts ten seconds, or until it takes one hit. The car drives on as if nothing happened.
   block(k) { k.shield = 0; k.safe = 1.5; this.race.emit('block', k); return false; }
   // Takes away what a car is holding, or is about to hold.
@@ -101,7 +102,7 @@ export class Items {
   smoke(c, dt) {
     const R = this.race, k = c.k; c.t += dt; for (const p of c.puffs) p.t += dt; c.puffs = c.puffs.filter(p => p.t < PUFF); const last = c.last;
     if (c.t < POUR && !k.done) { const wall = R.path.wallAt(k.prog - 3), w = wall * 0.7, m = clamp(k.d, w - wall, wall - w), p = R.place(k, -3, m); if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 3.4) c.puffs.push(c.last = { x: p.x, y: p.y, z: p.z, tx: p.tx, tz: p.tz, w, t: 0, d: k.d - m }); }
-    for (const o of R.karts) if (o !== k && !o.done && !(o.smoky && c.past.has(o)) && c.puffs.some(p => { const x = o.x - p.x, z = o.z - p.z; return p.t > 0.12 && p.t < PUFF - 0.6 && Math.abs(o.y - p.y) < 3 && Math.abs(x * p.tx + z * p.tz) < 3.2 && Math.abs(z * p.tx - x * p.tz) < p.w; })) {
+    for (const o of R.karts) if (o !== k && !o.done && !o.heli && !(o.smoky && c.past.has(o)) && c.puffs.some(p => { const x = o.x - p.x, z = o.z - p.z; return p.t > 0.12 && p.t < PUFF - 0.6 && Math.abs(o.y - p.y) < 3 && Math.abs(x * p.tx + z * p.tz) < 3.2 && Math.abs(z * p.tx - x * p.tz) < p.w; })) {
       o.smoky = true; if (c.past.has(o)) continue; c.past.add(o); if (o.auto > 0) continue; if (o.shield) this.block(o); else { o.jam = JAM; o.want = false; R.emit('jam', o); } // nobody can use an ability for a while. Each cloud does this only once to each car
     }
     return c.t < POUR || c.puffs.length > 0;
@@ -139,7 +140,7 @@ export class Items {
   }
   // Everything that moves by itself, once per step
   step(dt) {
-    const R = this.race, live = R.karts.filter(k => !k.done);
+    const R = this.race, live = R.karts.filter(k => !k.done && !k.heli);
     for (const b of this.boxes) {
       if (b.off > 0) { b.off = Math.max(0, b.off - dt); continue; }
       const k = live.find(k => Math.abs(k.y - b.y) < 2.5 && (k.x - b.x) ** 2 + (k.z - b.z) ** 2 < 5); if (!k) continue;
@@ -152,7 +153,7 @@ export class Items {
       const o = live.find(o => o !== s.k && Math.abs(o.y + 1 - s.y) < 2.5 && (o.x - s.x) ** 2 + (o.z - s.z) ** 2 < 3.6); if (o) { const hurt = this.stun(o); R.emit('hit', s.k, { x: s.x, y: s.y, z: s.z, small: true, hurt }); } return !o && s.t < 0.75;
     });
     this.rockets = this.rockets.filter(r => this.fly(r, dt));
-    for (const p of this.portals) p.t += dt; for (const k of R.karts) this.through(k);
+    for (const p of this.portals) p.t += dt; for (const k of R.karts) if (!k.heli) this.through(k);
     this.portals = this.portals.filter(p => p.t < p.life || R.karts.some(k => k.hop > 0.1 && k.out === p)); // it waits for a car that is just coming out
   }
   level(s) { const P = this.race.path, k = s.k; const i = Math.round(((k.prog % P.len + P.len) % P.len + s.t * 60) / P.ds); let b = 1e9, y = k.y; for (let o = -24; o <= 24; o += 2) { const j = ((i + o) % P.N + P.N) % P.N, q = (P.x[j] - s.x) ** 2 + (P.z[j] - s.z) ** 2; if (q < b) { b = q; y = P.h[j]; } } return y; }

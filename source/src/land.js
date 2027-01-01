@@ -5,7 +5,7 @@ import { GW, GH, CELL } from './paint.js';
 const PX = PAGE.x * SCALE, PZ = PAGE.z * SCALE, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), smooth = (a, b, v) => { v = clamp((v - a) / (b - a), 0, 1); return v * v * (3 - 2 * v); };
 export const ROLL = 6, SINK = 0.35; // how high the ground itself rolls, and how far it lies below the road
 const SWELL = 5, MILD = 18; // the same two heights for the jungle and the desert, where a good part stays flat
-export const HILLY = [2, 3, 4];
+export const HILLY = [2, 3, 4, 7];
 const TALL = 27, FADE = 75; // how high hills get, and how far into the mine the ground takes to reach its full roll
 const GX = PAGE.x / 2, GZ = PAGE.z / 2, MX = PAGE.x * 0.625, MZ = PAGE.z * 0.625; // squares in the grid of the land, and in the finer one of the mountains
 const wave = (rnd, list) => { const w = list.map(([l, k]) => { const a = rnd() * 6.283; return [Math.cos(a) * 6.283 / l, Math.sin(a) * 6.283 / l, rnd() * 6.283, k]; }); return (x, z) => w.reduce((s, [a, b, c, k]) => s + k * Math.sin(a * x + b * z + c), 0); };
@@ -18,7 +18,7 @@ const reader = (g, nx, nz, rock) => (x, z) => {
   return u + v < 1 ? A + (D - A) * u + (B - A) * v : C + (B - C) * (1 - u) + (D - C) * (1 - v);
 };
 // How far inside some themes every spot is. 0 anywhere else.
-function depth(zone, themes) {
+export function depth(zone, themes) {
   const d = Float32Array.from(zone, t => themes.includes(t) ? 1e4 : 0), s = CELL * SCALE, go = (i, x, y, a, b, l) => { const u = x + a, v = y + b; if (u >= 0 && v >= 0 && u < GW && v < GH) d[i] = Math.min(d[i], d[v * GW + u] + l * s); };
   for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { const i = y * GW + x; go(i, x, y, -1, 0, 1); go(i, x, y, 0, -1, 1); go(i, x, y, -1, -1, 1.414); go(i, x, y, 1, -1, 1.414); }
   for (let y = GH - 1; y >= 0; y--) for (let x = GW - 1; x >= 0; x--) { const i = y * GW + x; go(i, x, y, 1, 0, 1); go(i, x, y, 0, 1, 1); go(i, x, y, 1, 1, 1.414); go(i, x, y, -1, 1, 1.414); }
@@ -30,7 +30,7 @@ export function flatten(P) { if (P.flat) { P.flat.forEach((v, i) => { P.h[i] = v
 export function rugged(P, zone, views, tunnel, rnd) {
   flatten(P); const { N } = P, flat = P.flat = Array.from(P.h), long = wave(rnd, [[240, 0.6], [150, 0.4]]), bumps = wave(rnd, [[95, 0.5], [58, 0.3], [37, 0.2]]), crags = wave(rnd, [[52, 0.5], [31, 0.35], [21, 0.15]]), swell = wave(rnd, [[330, 0.6], [210, 0.4]]), mild = wave(rnd, [[150, 0.6], [85, 0.4]]);
   // Two roads that cross are lifted by the same amount, so every bridge keeps its height.
-  const deep = depth(zone, [3]), green = depth(zone, [2, 4]), rise = (x, z) => SWELL * smooth(-0.1, 0.75, swell(x, z)) * smooth(0, FADE, green(x, z)), ground = (x, z) => ROLL * (0.5 + 0.5 * long(x, z)) * smooth(0, FADE, deep(x, z)) + rise(x, z), sink = P.x.map((x, i) => SINK * Math.max(clamp(deep(x, P.z[i]) / 9, 0, 1), clamp(rise(x, P.z[i]) * 3, 0, 1))), under = P.x.map((x, i) => ground(x, P.z[i])); for (let i = 0; i < N; i++) P.h[i] = flat[i] + under[i];
+  const deep = depth(zone, [3]), green = depth(zone, [2, 4, 7]), rise = (x, z) => SWELL * smooth(-0.1, 0.75, swell(x, z)) * smooth(0, FADE, green(x, z)), ground = (x, z) => ROLL * (0.5 + 0.5 * long(x, z)) * smooth(0, FADE, deep(x, z)) + rise(x, z), sink = P.x.map((x, i) => SINK * Math.max(clamp(deep(x, P.z[i]) / 9, 0, 1), clamp(rise(x, P.z[i]) * 3, 0, 1))), under = P.x.map((x, i) => ground(x, P.z[i])); for (let i = 0; i < N; i++) P.h[i] = flat[i] + under[i];
   const sight = (x, z, list) => { let b = 1e9; for (const [a, c, u, v] of list) { const k = clamp(((x - a) * u + (z - c) * v) / (u * u + v * v || 1), 0, 1), q = (a + u * k - x) ** 2 + (c + v * k - z) ** 2; if (q < b) b = q; } return Math.sqrt(b); };
   const D = new Float64Array(N), g = new Float32Array((GX + 1) * (GZ + 1));
   for (let j = 0; j <= GZ; j++) for (let i = 0; i <= GX; i++) {

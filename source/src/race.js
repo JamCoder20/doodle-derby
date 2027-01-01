@@ -1,5 +1,7 @@
 // Pure race rules: no graphics, so it can be tested on its own.
 import { Items } from './items.js';
+import { across, heading, swim, TAIL } from './hazards.js';
+import { takeOff, hover, land, fall } from './heli.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 export const TOP = 30;
@@ -10,6 +12,7 @@ const SLIDE = { grip: 2.35, slip: 0.95, back: 4 };
 // Hard computer cars: a higher top speed, less waiting for players when they lead, more catching up when they trail, start boosts, drafting, and quick use of abilities.
 const HARD = { skill: 0.96, lead: 30, soft: 170, least: -0.12, most: 0.11 };
 export const PAD = 2.65, WIDER = 1.4; // how close to a speed arrow counts, and how much bigger the arrows are in learning mode
+const BIG = 1.3; // how much faster a big car is
 const HELP = 0.3; // learning mode: how much of the steering the road does for you
 const TURN = 2.25, SIDE = 1.5; // how close to the rail the middle of a car can get
 
@@ -23,10 +26,12 @@ export function padSpots(P) {
   }
   return pads;
 }
+// How far a car is from a jellyfish, squared. It lies across the road, with its tendrils behind it.
+const apart = (h, k) => { const x = k.x - h.x, z = k.z - h.z, back = Math.max(0, Math.min(TAIL, h.head * (x * h.tz - z * h.tx))); return (x - h.head * back * h.tz) ** 2 + (z + h.head * back * h.tx) ** 2; };
 export class Race {
   constructor(track, racers, rng = Math.random, hazards = [], abilities = false, hard = false) { // abilities: true for all of them, or a list
     this.hard = hard;
-    this.hazards = hazards;
+    this.hazards = hazards; this.jellies = hazards.filter(h => h.kind === 'jelly'); this.clock = 0; // the clock also runs before Go
     const P = this.path = track.path; this.rng = rng; this.laps = track.laps; this.goal = this.laps * P.len;
     this.t = 0; this.go = false; this.over = false; this.finished = 0; this.humanDoneAt = 0; this.events = [];
     this.pads = padSpots(P);
@@ -36,7 +41,9 @@ export class Race {
         i: ((Math.round(s / P.ds) % P.N) + P.N) % P.N, prog: s, d, place: i + 1, boost: 0, wrong: 0, done: 0, lane: d / 5, laneT: 0, skill: (hard ? HARD.skill : 0.93) + 0.05 * rng() };
     });
     this.gap = 64 / Math.max(2, racers.filter(r => !r.human).length - 1); // computer cars spread out over this much road each
-    this.rank(); this.items = abilities ? new Items(this, abilities === true ? undefined : abilities) : null;
+    this.karts.filter(k => !k.human).forEach((k, i) => { k.slot = i; });
+    this.bombs = []; this.ground = () => 0; // how high the land is at a spot
+    this.rank(); this.items = new Items(this, abilities === true ? undefined : abilities || []);
   }
   emit(type, k, extra) { this.events.push({ type, k, ...extra }); }
   // Finds where a car is on the road by looking only near where it just was, so bridges never confuse it.
@@ -62,7 +69,7 @@ export class Race {
   tow(k, dt) {
     const s = Math.sin(k.m), c = Math.cos(k.m); let near = false;
     if (k.v > 17 && !k.boost && !k.drift) for (const o of this.karts) {
-      if (o === k || o.v < 14 || Math.abs(o.y - k.y) > 2.5) continue;
+      if (o === k || o.heli || o.v < 14 || Math.abs(o.y - k.y) > 2.5) continue;
       const dx = o.x - k.x, dz = o.z - k.z, ahead = dx * s + dz * c, side = Math.abs(dx * c - dz * s);
       if (ahead > 2.2 && ahead < 19.5 && side < 1.8 + ahead * 0.08 && Math.cos(o.m - k.m) > 0.75) { near = true; break; }
     }
@@ -80,10 +87,11 @@ export class Race {
   dodge(k, lane) {
     if (k.learn) return lane; // they drive right through
     const L = this.path.len;
-    const near = this.hazards.map(h => [(((h.s - k.prog + 6) % L) + L) % L, h]).filter(q => q[0] < 54).sort((a, b) => b[0] - a[0]); // the closest one has the last word
-    for (const [, h] of near) {
-      const room = h.r + 2.4; if (Math.abs(lane - h.d) >= room) continue;
-      const side = Math.sign(lane - h.d) || -Math.sign(h.d) || 1, lim = this.path.wallAt(h.s) - SIDE - 0.3; lane = h.d + side * room; if (Math.abs(lane) > lim) lane = h.d - side * room;
+    const asleep = (h, i) => h.rest > 0 || (!k.human && (k.id * 5 + i * 3 + Math.floor(k.prog / L) * 7) % (this.hard ? 12 : 7) === 0); // now and then a computer car doesn't see a jellyfish
+    const near = this.hazards.filter((h, i) => h.kind !== 'jelly' || !asleep(h, i)).map(h => [(((h.s - k.prog + 6) % L) + L) % L, h]).filter(q => q[0] < 54).sort((a, b) => b[0] - a[0]); // the closest one has the last word
+    for (const [q, h] of near) {
+      const jelly = h.kind === 'jelly', then = this.clock + Math.max(0, q - 6) / Math.max(14, k.v), room = h.r + 2.4 + (jelly ? TAIL / 2 : 0), d = jelly ? across(h, then) - heading(h, then) * TAIL / 2 : h.d; if (Math.abs(lane - d) >= room) continue; // where a jellyfish will be by then
+      const side = Math.sign(lane - d) || -Math.sign(d) || 1, lim = this.path.wallAt(h.s) - SIDE - 0.3; lane = d + side * room; if (Math.abs(lane) > lim) lane = d - side * room;
     }
     for (const p of this.items?.portals || []) for (const [i, e] of p.ends.entries()) {
       const o = ((e.s - k.prog) % L + L) % L; if (o > 54) continue; p.asleep ||= new Map(); if (!p.asleep.has(k)) p.asleep.set(k, !k.human && this.rng() < (this.hard ? 0.15 : 0.35)); if (p.asleep.get(k) && p.k !== k) continue;
@@ -103,31 +111,38 @@ export class Race {
       if (into > 0) { if (k.prick <= 0) { const v = Math.abs(k.v); k.v *= Math.max(0.4, 1 - 0.7 * into / v); if (into > 5) this.emit('prick', k); k.boost = 0; } k.prick = 0.25; }
     }
   }
-  rank() { [...this.karts].sort((a, b) => (a.done || 1e9) - (b.done || 1e9) || b.prog - a.prog).forEach((k, i) => { k.place = i + 1; }); }
+  // Touching a jellyfish is the same as being hit by a missile: a shield stops it, and super speed goes through.
+  shock(k) {
+    for (const h of this.jellies) if (!(h.rest > 0) && Math.abs(h.y - k.y) < 2.5 && apart(h, k) < (h.r + 1.15 + 1.3 * (k.grown || 0)) ** 2) { const had = k.shield > 0; if (this.items.stun(k, 'zap') || had) { h.rest = 4; this.emit('zap', k, { h, hurt: !had }); } }
+  }
+  rank() { [...this.karts].sort((a, b) => (a.done || 1e9) - (b.done || 1e9) || !!a.heli - !!b.heli || b.prog - a.prog).forEach((k, i) => { k.place = i + 1; }); }
   step(dt, inputs) {
     if (this.go) { if (!this.t && this.hard) for (const k of this.karts) if (!k.human && this.rng() < 0.6) this.launch(k); this.t += dt; }
-    const T = this.path, humans = this.karts.filter(k => k.human), lead = Math.max(...this.karts.map(k => k.prog));
-    const live = humans.filter(k => !k.done), ref = live.length ? live.reduce((a, k) => a + k.prog, 0) / live.length : lead;
+    this.clock += dt; for (const h of this.jellies) { h.rest = Math.max(0, h.rest - dt); swim(this.path, h, this.clock); }
+    const T = this.path, humans = this.karts.filter(k => k.human), lead = Math.max(...this.karts.filter((k, _, all) => !k.heli || all.every(o => o.heli)).map(k => k.prog));
+    const live = humans.filter(k => !k.done && !k.heli), ref = live.length ? live.reduce((a, k) => a + k.prog, 0) / live.length : lead;
     for (const k of this.karts) {
       if (k.boost > 0) k.boost = Math.max(0, k.boost - dt * (k.drift ? 0.5 : 1)); k.wall = Math.max(0, k.wall - dt);
-      const inp = k.human && !k.done ? inputs[k.id] : null, on = this.place(k, 0), road = Math.atan2(on.tx, on.tz), I = this.items; I?.before(k, !!inp?.use, dt);
+      const inp = k.human && !k.done ? inputs[k.id] : null; if (inp?.fly && this.go) k.heli ? land(this, k) : takeOff(this, k);
+      if (k.heli) { this.items.before(k, false, dt); hover(this, k, inp, dt); continue; }
+      const on = this.place(k, 0), road = Math.atan2(on.tx, on.tz), I = this.items; I?.before(k, !!inp?.use, dt);
       let steer, gas, brake = 0, drift, max = TOP;
       if (inp) {
         gas = inp.gas; brake = inp.brake; if (brake > 0.3) gas = 0; steer = k.learn ? this.help(k, inp.steer) : inp.steer; drift = !!inp.drift && (!!k.drift || Math.abs(inp.steer) > 0.35);
         max *= 1 + clamp((lead - k.prog) / 500, 0, 0.1); // cars that are behind go a touch faster
       } else {
         gas = 1; if ((k.laneT -= dt) < 0) { k.laneT = 1.5 + this.rng() * 2.5; k.lane = this.rng() * 2 - 1; } const lane = k.lane * (Math.min(T.wallAt(k.prog), T.wallAt(k.prog + 14)) - SIDE - 1.6), way = this.dodge(k, k.gun > 0 || k.big > 0 ? I.target(k)?.d ?? lane : lane);
-        drift = this.wantDrift(k); steer = k.drift ? this.slide(k, way) : this.follow(k, way); max *= k.human ? 0.8 : k.skill * (0.98 + (this.hard ? clamp((ref + HARD.lead - this.gap * k.id - k.prog) / HARD.soft, HARD.least, HARD.most) : clamp((ref + 12 - this.gap * k.id - k.prog) / 130, -0.42, 0.1)));
+        drift = this.wantDrift(k); steer = k.drift ? this.slide(k, way) : this.follow(k, way); max *= k.human ? 0.8 : k.skill * (0.98 + (this.hard ? clamp((ref + HARD.lead - this.gap * k.slot - k.prog) / HARD.soft, HARD.least, HARD.most) : clamp((ref + 12 - this.gap * k.slot - k.prog) / 130, -0.42, 0.1)));
       }
       if (!k.drift) max *= 1 - 0.14 * Math.abs(k.steer); if (k.boost > 0) max *= k.pow; if (k.wall > 0) max *= 0.85; if (k.prick > 0) max *= 0.4;
-      if (k.big > 0) max *= 1.12; if (k.flat > 0) max *= 0.6; if (k.smoky && !inp) max *= 0.6; // people can't see in smoke, computer cars slow down instead
+      if (k.big > 0) max *= BIG; if (k.flat > 0) max *= 0.6; if (k.smoky && !inp) max *= 0.6; // people can't see in smoke, computer cars slow down instead
       if (k.auto > 0) { max = k.auto > 0.35 ? 64 : 42; gas = 1; brake = 0; drift = false; } if (k.stun > 0) { gas = brake = steer = 0; drift = false; k.v *= Math.exp(-4.5 * dt); }
       const wet = !!I?.splatted(k); if (wet && !k.wet && Math.abs(k.v) > 6) this.emit('splat', k); k.wet = wet; if (wet) max *= 0.5;
       const mud = !k.auto && !k.learn && this.hazards.some(h => h.kind === 'mud' && Math.abs(h.y - k.y) < 2.5 && (h.x - k.x) ** 2 + (h.z - k.z) ** 2 < (h.r + 0.3) ** 2); if (mud && !k.mud && Math.abs(k.v) > 6) this.emit('mud', k); k.mud = mud; if (mud) max *= 0.4;
       if (!this.go) gas = brake = 0;
       if (brake > 0.3) k.v = Math.max(-9, k.v - (k.v > 0 ? 38 : 12) * dt);
       else if (k.v > max) k.v = Math.max(max, k.v - (mud || wet || k.v > 46 ? 70 : 26) * dt);
-      else if (gas > 0) k.v = Math.min(max, k.v + (k.auto > 0 ? 120 : k.boost > 0 ? 45 : 18) * gas * (k.v < 0 ? 2.5 : 1.15 - 0.75 * k.v / max) * dt);
+      else if (gas > 0) k.v = Math.min(max, k.v + (k.auto > 0 ? 120 : k.boost > 0 || k.big > 0 ? 45 : 18) * gas * (k.v < 0 ? 2.5 : 1.15 - 0.75 * k.v / max) * dt);
       else k.v -= Math.sign(k.v) * Math.min(Math.abs(k.v), 9 * dt);
       k.steer += (steer - k.steer) * Math.min(1, dt * 8);
       // Drift: hold the button and steer to start. The tail swings out, steering in tightens it and steering out widens it.
@@ -140,7 +155,7 @@ export class Race {
       k.a -= (k.drift ? 0.8 * k.drift + 0.5 * k.steer : k.steer) * TURN * clamp(Math.abs(k.v) / 9, 0, 1) * Math.sign(k.v || 1) * dt;
       if (!inp) { const q = wrap(k.a - road), lim = k.drift ? 1.2 : 0.8; if (Math.abs(q) > lim) k.a -= (q - Math.sign(q) * lim) * Math.min(1, dt * 9); }
       // The car travels toward where its nose points: right away with full grip, late while sliding.
-      const grip = k.drift ? SLIDE.grip : 12, lim = SLIDE.slip;
+      const ice = k.ice = !!T.ice?.[k.i] && !k.learn && !(k.auto > 0), grip = ice ? k.drift ? 1.5 : 2.1 : k.drift ? SLIDE.grip : 12, lim = SLIDE.slip; // cars slide on ice, except in learning mode
       k.grip += (grip - k.grip) * Math.min(1, dt * (grip < k.grip ? 12 : SLIDE.back));
       const slip = clamp(wrap(k.a - k.m), -lim, lim); k.m = k.v < 3 ? k.a : k.a - slip * Math.exp(-k.grip * dt);
       if (k.auto > 0) { // super speed: the car follows the road by itself
@@ -162,6 +177,7 @@ export class Race {
       }
       if ((inp || (this.hard && !k.done)) && this.go) this.tow(k, dt); else k.draft = 0;
       k.y = T.at(k.prog).y; // cars always stay on the road
+      if (this.go && !k.learn) this.shock(k);
       // Facing backwards for a while: set the car down facing the right way.
       if (inp && this.go && Math.abs(wrap(k.a - road)) > 1.9 && k.v > -1) {
         if ((k.wrong += dt) > 2.5) { k.wrong = 0; k.a = k.m = road; k.drift = 0; k.v = 0; const p = this.place(k, 0); k.x = p.x; k.z = p.z; this.locate(k); this.emit('rescue', k); }
@@ -171,16 +187,17 @@ export class Race {
     }
     // In a photo finish the car that is further over the line wins.
     for (const k of this.karts.filter(k => !k.done && k.prog >= this.goal).sort((a, b) => b.prog - a.prog)) { k.done = ++this.finished; k.time = this.t; this.emit('finish', k); if (k.human && !this.humanDoneAt) this.humanDoneAt = this.t; }
-    this.items?.step(dt); this.bumpKarts(); this.rank();
+    this.items.step(dt); fall(this, dt); this.bumpKarts(); this.rank();
     if (this.go && !this.over && (humans.every(k => k.done) || (this.humanDoneAt && this.t - this.humanDoneAt > 45))) {
-      this.over = true; [...this.karts].filter(k => !k.done).sort((a, b) => b.prog - a.prog).forEach(k => { k.done = ++this.finished; });
+      this.over = true; const late = this.karts.filter(k => !k.done).sort((a, b) => !!a.heli - !!b.heli || b.prog - a.prog); for (const k of late) if (k.heli) land(this, k, true);
+      late.forEach(k => { k.done = ++this.finished; });
       this.rank(); this.emit('over', null);
     }
   }
   bumpKarts() {
     const K = this.karts;
     for (let i = 0; i < K.length; i++) for (let j = i + 1; j < K.length; j++) {
-      const a = K[i], b = K[j]; if (Math.abs(a.y - b.y) > 2) continue;
+      const a = K[i], b = K[j]; if (a.heli || b.heli || Math.abs(a.y - b.y) > 2) continue;
       let dx = b.x - a.x, dz = b.z - a.z; const q = Math.hypot(dx, dz), A = a.big > 0, B = b.big > 0, near = A || B ? 4.4 : 2.6; if (q > near) continue;
       if (A !== B) { const [k, o] = A ? [a, b] : [b, a]; if (o.flat > 0 || o.auto > 0 || this.items.squash(k, o)) continue; } // a big car rolls right over
       if (q < 1e-4) { dx = 1; dz = 0; } else { dx /= q; dz /= q; }
