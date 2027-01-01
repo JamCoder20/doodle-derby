@@ -6,7 +6,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 export const TOP = 30;
 export const DRAFT = 1; // seconds behind another car for a draft boost
-export const YELLOW = 0.6, GREEN = 1.2; // seconds of drifting for the small and the big boost
+export const YELLOW = 0.7, GREEN = 1.3; // seconds of drifting for the small and the big boost
 // How a drift feels. grip: how fast a sliding car goes where its nose points. slip: how far sideways it can get. back: how fast grip returns after.
 const SLIDE = { grip: 2.35, slip: 0.95, back: 4 };
 // Hard computer cars: a higher top speed, less waiting for players when they lead, more catching up when they trail, start boosts, drafting, and quick use of abilities.

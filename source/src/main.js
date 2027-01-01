@@ -447,8 +447,10 @@ function handleEvents() {
     if (e.type === 'stun' && me) { snd.play(e.why === 'zap' ? 'zap' : 'bang'); rumble(devOf(me), 0.9, 350); }
     if (e.type === 'takeoff' || e.type === 'land') { for (let n = 0; n < 30; n++) bit(k.x, k.y + 1, k.z, n % 3 ? '#fff' : COLORS[k.color].c, 0.45, 0.7, 5, 16); if (me) { snd.play(e.type === 'land' ? 'rev' : 'lift'); rumble(devOf(me), 0.5, 250); } }
     if (e.type === 'takeoff' && me) { const u = G.cams[i].userData; u.trail = u.way = null; }
-    if (e.type === 'land' && k.human) { const c = G.cams[G.humans.indexOf(k)]; Object.assign(c.userData, { a: k.a, y: k.y + 5, up: 0 }); for (let n = 0; n < 60; n++) aim(c, k, 0.05); } // the camera goes straight to the new place
+    if (e.type === 'land' && k.human) { const c = G.cams[G.humans.indexOf(k)]; Object.assign(c.userData, { a: k.a, y: k.y + 5, up: 0, lock: 0 }); for (let n = 0; n < 60; n++) aim(c, k, 0.05); } // the camera goes straight to the new place
     if (e.type === 'brush' && me && now > (G.brushT || 0)) { G.brushT = now + 500; snd.play('skid'); rumble(devOf(me), 0.15, 80); }
+    if (e.type === 'lock' && me) { snd.play(e.on ? 'ok' : 'back'); rumble(devOf(me), 0.3, 120); }
+    if ((e.type === 'cloud' || e.type === 'giant') && me) { snd.play(e.type === 'cloud' ? 'smoke' : 'grow'); rumble(devOf(me), 0.3, 150); }
     if (e.type === 'drop' && me) snd.play('drop');
     if (e.type === 'boom') { G.show.bang({ ...e, size: BLAST * 1.7 }); for (let n = 0; n < 50; n++) bit(e.x, e.y, e.z, ['#fff', '#ffc21a', '#ff7a1f', '#5d606c'][n % 4], 0.8, 0.9, 12, 34); if (k.human) { snd.play('boom'); rumble(devOf(k), e.hurt ? 0.9 : 0.4, 300); } }
     if (e.type === 'over') G.endAt = now + 2600;
@@ -488,9 +490,9 @@ function raceStep(dt) {
     for (const k of G.humans) { const g = (devOf(k)?.gas || 0) > 0.3; if (g && !k.held && a === 2 && !k.launch) { k.launch = true; snd.play('spark'); rumble(devOf(k), 0.3, 120); } k.held = g; }
     if (a <= 0) { race.go = true; snd.play('go'); G.humans.forEach((k, i) => { say(i, 'Go!', 900); if (k.launch) race.launch(k); }); }
   }
-  const typed = [...devs.values()].some(d => !d.pad && d.hit.fly) && typist();
-  const inputs = race.karts.map(k => { const d = k.human && devOf(k); return d ? { steer: d.steer, gas: d.gas, brake: d.brake, drift: d.drift, use: d.hit.a, fly: (d.pad && d.hit.fly) || typed === players[k.player] || (k.heli && d.hit.b), lift: d.higher - d.lower } : null; });
-  const n = Math.max(1, Math.ceil(dt * 60 - 0.01)); for (let i = 0; i < n; i++) { race.step(dt / n, inputs); for (const q of inputs) if (q) q.use = q.fly = false; }
+  const keyed = n => [...devs.values()].some(d => !d.pad && d.hit[n]) && typist();
+  const inputs = race.karts.map(k => { const d = k.human && devOf(k); return d ? { steer: d.steer, gas: d.gas, brake: d.brake, drift: d.drift, use: d.hit.a, fly: (d.pad && d.hit.fly) || keyed('fly') === players[k.player] || (k.heli && d.hit.b), lift: d.higher - d.lower, ...Object.fromEntries(['lock', 'cloud', 'giant'].map(n => [n, (d.pad && d.hit[n]) || keyed(n) === players[k.player]])) } : null; });
+  const n = Math.max(1, Math.ceil(dt * 60 - 0.01)); for (let i = 0; i < n; i++) { race.step(dt / n, inputs); for (const q of inputs) if (q) q.use = q.fly = q.lock = q.cloud = q.giant = false; }
   handleEvents();
   G.humans.forEach((k, i) => {
     const d = devOf(k); k.idle = race.go && !k.done && !k.heli && d && !d.gas && Math.abs(k.v) < 2 ? (k.idle || 0) + dt : 0; // remind anyone sitting still which button makes them go
@@ -605,11 +607,15 @@ function aim(c, k, dt, rear, high = v => race.place(k, v).y) {
   if (k.done && !calm && !world.tunnel[k.i]) u.a += dt * 0.9;
   u.up = (u.up || 0) + ((k.heli ? 1 : 0) - (u.up || 0)) * (1 - Math.exp(-3 * dt));
   if (k.heli) { // from behind and above, looking down at the road
-    const h = u.up, a = u.a + (rear ? Math.PI : 0), s = Math.sin(a), q = Math.cos(a), back = 8.8 + 8 * h, high = 4.3 + 5.2 * h; u.fov += ((calm ? 0 : 8 * clamp(k.v / 60, 0, 1)) - u.fov) * (1 - Math.exp(-6 * dt)); u.y = k.y + high;
+    const o = k.lock && !rear ? k.prey : null; u.lock = (u.lock || 0) + ((o ? clamp(1.6 - Math.hypot(o.x - k.x, o.z - k.z) / 25, 0, 1) : 0) - (u.lock || 0)) * (1 - Math.exp(-4 * dt)); // locked on, it backs up and looks further down, so that the car below is in view too
+    const h = u.up, a = u.a + (rear ? Math.PI : 0), s = Math.sin(a), q = Math.cos(a), back = 8.8 + 8 * h + 10 * u.lock, high = 4.3 + 5.2 * h + 6 * u.lock; u.fov += ((calm ? 0 : 8 * clamp(k.v / 60, 0, 1)) - u.fov) * (1 - Math.exp(-6 * dt)); u.y = k.y + high;
     const clear = o => { for (let n = 2; n <= 12; n++) { const v = n / 12, w = back * v + 1, X = k.x - Math.sin(a + o) * w, Z = k.z - Math.cos(a + o) * w, line = k.y + 0.7 + (high - 1.5) * v; if (world.top(X, Z) > line || tallest(X, Z, line, 0.7) > line) return (n - 1) / 12; } return 1; }; // how far back it sees the helicopter from there
     let to = 0, best = -9; u.swing ??= 0; for (let n = -9; n <= 9; n++) { const o = n * 0.15, p = clear(o) - Math.abs(o) * 0.3 - Math.abs(o - u.swing) * 0.1; if (p > best) { best = p; to = o; } } // with a building or a mountain behind it, the camera swings around to where the view is clear
     u.swing += (to - u.swing) * (1 - Math.exp(-7 * dt)); const near = Math.max(0.5, clear(u.swing)), S = Math.sin(a + u.swing), C = Math.cos(a + u.swing);
-    u.near = near < (u.near ?? 1) ? near : (u.near ?? 1) + (near - (u.near ?? 1)) * (1 - Math.exp(-2.5 * dt)); c.position.set(k.x - S * back * u.near, k.y + 1.5 + (high - 1.5) * u.near, k.z - C * back * u.near); c.position.y = Math.max(c.position.y, world.top(c.position.x, c.position.z) + 1.2); return c.lookAt(k.x + S * 9, k.y + 1.6 - 8.5 * h, k.z + C * 9);
+    u.near = near < (u.near ?? 1) ? near : (u.near ?? 1) + (near - (u.near ?? 1)) * (1 - Math.exp(-2.5 * dt)); c.position.set(k.x - S * back * u.near, k.y + 1.5 + (high - 1.5) * u.near, k.z - C * back * u.near); c.position.y = Math.max(c.position.y, world.top(c.position.x, c.position.z) + 1.2); const X = c.position.x, Y = c.position.y, Z = c.position.z, tilt = (x, y, z) => Math.atan2(Y - y, Math.max(1, (x - X) * S + (z - Z) * C));
+    let down = tilt(k.x + S * 9, k.y + 1.6 - 8.5 * h, k.z + C * 9);
+    if (o) u.down = (tilt(k.x, k.y, k.z) + tilt(o.x, o.y, o.z)) / 2; if (u.lock > 0.001) down += ((u.down ?? down) - down) * u.lock;
+    return c.lookAt(X + S * Math.cos(down), Y - Math.sin(down), Z + C * Math.cos(down));
   }
   const a = u.a, big = ease(k.grown || 0), back = 8.8 + 5.5 * big, behind = k.done ? k.y : high(-back), y = Math.max(k.y * 0.6 + behind * 0.4, behind);
   const dip = k.dived && track.path.at(k.prog + 8).y < track.path.at(k.prog).y - 0.5; // on the way down the camera goes under quickly, so the boat is not hidden below the waves for long

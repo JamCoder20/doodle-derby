@@ -16,11 +16,11 @@ function hat(v) {
   const i = Math.round((v + 1) * 3.5) % 8;
   return [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]][i];
 }
-// Where each button is: [bottom, right, left, top, left bumper, right bumper, left trigger, right trigger, view, start].
-const STANDARD = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], WIRED = [0, 1, 2, 3, 4, 5, -1, -1, 6, 7];
+// Where each button is: [bottom, right, left, top, left bumper, right bumper, left trigger, right trigger, view, start, left stick, right stick].
+const STANDARD = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], WIRED = [0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 9, 10];
 // 8BitDo controllers number their buttons in two ways when the browser doesn't sort them out: newer models with
 // Xbox letters, and models with Nintendo letters. The model numbers come from the SDL game controller database.
-const LETTERS_X = [0, 1, 3, 4, 6, 7, 8, 9, 10, 11], LETTERS_N = [1, 0, 4, 3, 6, 7, 8, 9, 10, 11];
+const LETTERS_X = [0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14], LETTERS_N = [1, 0, 4, 3, 6, 7, 8, 9, 10, 11, 13, 14];
 const has = (list, id) => list.split(' ').includes(id);
 const NINTENDO = '5109 5104 9000 9015 3810 5112 5111 9020 2865 6006 6009 2830 9012 2840 9018 9001 3101 3102 3103 3104 6001 6101 6002 6102 5103 3230 6000 2862 3820 3010 6100 6007 ab21';
 const XPAD = '3106 200a 2000 310b 310a 2025 2003 2019', SMALL = '5109 5104 9025 9026 2830 2840 9018 ab12 2820 5103 3230 ab21'; // small ones have no triggers
@@ -40,7 +40,7 @@ function readPad(p) {
   }
   const sx = dz(ax(0)), sy = dz(ax(1)), f = v => v > 0.12 ? v : 0; lt = f(lt); rt = f(rt);
   return { x: dx || sx, y: dy || sy, steer: Math.max(-1, Math.min(1, dx || Math.sign(sx) * Math.abs(sx) ** 1.3)), a: b(L[0]), b: b(L[1]), drift: b(L[2]), pen: b(L[2]), top: b(L[3]), view: b(L[8]), start: b(L[9]),
-    gas: rt, brake: lt, paint: rt > 0.3, lt: lt > 0.3, lb, rb, prev: lb, next: !small && rb, look: b(L[3]), small, both: lb && rb, higher: small ? b(L[3]) : rb, lower: small ? b(L[2]) : lb, // on small controllers the bumpers are gas and brake, so a helicopter goes up and down with the top and left buttons
+    gas: rt, brake: lt, paint: rt > 0.3, lt: lt > 0.3, lb, rb, prev: lb, next: !small && rb, look: b(L[3]), small, both: lb && rb, higher: small ? b(L[3]) : rb, lower: small ? b(L[2]) : lb, lock: b(L[small ? 8 : 2]), cloud: !small && b(L[10]), giant: !small && b(L[11]), // on small controllers the bumpers are gas and brake, so a helicopter goes up and down with the top and left buttons, and minus locks it on
     left: dx < 0 || sx < -0.5, right: dx > 0 || sx > 0.5, up: dy < 0 || sy < -0.5, down: dy > 0 || sy > 0.5 };
 }
 const KEYS = [
@@ -49,9 +49,9 @@ const KEYS = [
 ];
 function readKeys(k) {
   const h = c => down.has(c), l = h(k.l), r = h(k.r), u = h(k.u), d = h(k.d), f = h(k.f);
-  return { x: r - l, y: d - u, steer: r - l, a: h(k.a), b: h(k.b), start: h(k.s), view: h(k.s), gas: u ? 1 : 0, brake: d ? 1 : 0, drift: f, pen: h(k.pen), top: f, paint: f, lt: h(k.prev), lb: d, rb: u, prev: h(k.prev), next: h(k.next), look: h(k.next), higher: h(k.next), lower: h(k.prev), orange: k.id === 'keys1' && h('KeyO'), pink: k.id === 'keys1' && h('KeyM'), green: k.id === 'keys1' && h('KeyG'), fly: k.id === 'keys1' && h('KeyH'), secret: k.id === 'keys1' && h('KeyT'), left: l, right: r, up: u, down: d };
+  return { x: r - l, y: d - u, steer: r - l, a: h(k.a), b: h(k.b), start: h(k.s), view: h(k.s), gas: u ? 1 : 0, brake: d ? 1 : 0, drift: f, pen: h(k.pen), top: f, paint: f, lt: h(k.prev), lb: d, rb: u, prev: h(k.prev), next: h(k.next), look: h(k.next), higher: h(k.next), lower: h(k.prev), orange: k.id === 'keys1' && h('KeyO'), pink: k.id === 'keys1' && h('KeyM'), green: k.id === 'keys1' && h('KeyG'), fly: k.id === 'keys1' && h('KeyH'), secret: k.id === 'keys1' && h('KeyT'), lock: k.id === 'keys1' && h('KeyL'), cloud: k.id === 'keys1' && h('KeyK'), giant: k.id === 'keys1' && h('KeyG'), left: l, right: r, up: u, down: d };
 }
-const BTN = ['a', 'b', 'drift', 'pen', 'top', 'start', 'view', 'paint', 'lt', 'lb', 'rb', 'prev', 'next', 'left', 'right', 'up', 'down', 'orange', 'pink', 'green', 'fly', 'secret'];
+const BTN = ['a', 'b', 'drift', 'pen', 'top', 'start', 'view', 'paint', 'lt', 'lb', 'rb', 'prev', 'next', 'left', 'right', 'up', 'down', 'orange', 'pink', 'green', 'fly', 'secret', 'lock', 'cloud', 'giant'];
 // Returns every device with its held state plus "hit": buttons pressed this frame.
 export function poll(now) {
   const out = new Map();

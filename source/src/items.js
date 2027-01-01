@@ -56,13 +56,14 @@ export function across(o, A, B, to = {}) { const r = B.a - A.a, c = Math.cos(r),
 export class Items {
   constructor(race, kinds = KINDS) {
     this.race = race; this.kinds = kinds; this.boxes = kinds.length ? boxRows(race.path, race.hazards) : []; this.splats = []; this.smokes = []; this.shots = []; this.rockets = []; this.portals = []; this.gold = kinds.includes('first') ? goldTimes(race.rng) : [];
-    for (const k of race.karts) Object.assign(k, { item: null, next: null, roll: 0, wait: 0, gun: 0, shot: 0, auto: 0, stun: 0, safe: 0, shield: 0, hop: 0, out: null, from: null, armed: 0, want: false, big: 0, grown: 0, flat: 0, smoky: false, jam: 0, pair: false });
+    for (const k of race.karts) Object.assign(k, { item: null, next: null, roll: 0, wait: 0, gun: 0, shot: 0, auto: 0, stun: 0, safe: 0, shield: 0, hop: 0, out: null, from: null, armed: 0, want: false, big: 0, grown: 0, flat: 0, smoky: false, jam: 0, pair: false, due: false });
   }
   // The closest car ahead that is still racing, and how far away it is along the track
   target(k) { let best = null; for (const o of this.race.karts) if (o !== k && !o.done && !o.heli && o.prog > k.prog && (!best || o.prog < best.prog)) best = o; return best; }
   leader(k) { let best = k; for (const o of this.race.karts) if (!o.done && !o.heli && o.prog > best.prog) best = o; return best === k ? null : best; }
   // What a car gets from a box. When a first place missile is due, the next car in the back half finds it.
   prize(k) {
+    if (k.due) { k.due = false; return 'smoke'; } // a helicopter asked for it
     const R = this.race, n = R.karts.length; if (k.place > n / 2 && k.place > 1 && Math.max(...R.karts.map(o => o.prog)) / R.goal > this.gold[0]) { this.gold.shift(); return 'first'; }
     return draw(k.place, n, R.rng, this.kinds, k.learn);
   }
